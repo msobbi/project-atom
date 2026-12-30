@@ -62,3 +62,25 @@ extreme.mjs used 16× CPU throttle, 600 ms network latency, 384/96 kbps, GPU dis
 250 visits completed for each run. DOM nodes and listeners were stable at each checkpoint within each build. Post-GC heap rose by about 42 KB from visit 5 to 250 on the first combined build. Screen opening excludes downstream providers and feeds. In a separate player test with 16× and 384 kbps settings the 576×1024 TikTok example completed 10.495 seconds, 4 drops of 314 frames. No private account or actual MCU2 measured.
 
 Latest preview HTML measured 12,906 gzip bytes including all five interfaces. Live checks confirmed a public Instagram sample, TikTok play and pause, retry and removal, local libraries, scoped Reddit search selection, all 13 RSS feeds, bounded pagination and cached read state after simulated disconnect. X widget script initialized but sample post content was not confirmed. Use Open on X.
+
+## After RC2 · 30 December 2026
+
+Desktop Chrome 159 on a Mac with synthetic throttling. Not vehicle results.
+
+RC2 and the new build, three runs each: 16× CPU, 384/96 kbps, 600 ms latency, GPU disabled, 64 MiB old-space cap, loopback server with gzip, stubbed publishers answering after 250 ms.
+
+|Measure|RC2|New|
+|---|---:|---:|
+|Reopen Atom, bytes transferred|13,206|300|
+|Reopen Atom, load|935–941 ms|710–730 ms|
+|All 13 feeds refreshed|4,456–4,462 ms|1,395–1,485 ms|
+|Worker requests per refresh|13|4|
+|Players started by 8 quick Next taps|9|2 or fewer|
+|Cold load|1,145–1,149 ms|1,139–1,155 ms|
+|Launcher, gzip|12,906 B|13,425 B|
+
+extreme.mjs, single runs on the same machine, RC2 then new: cold load 1472 and 1497 ms, warm median 15.1 and 13.2 ms, p95 38.4 and 30.5 ms. Treat those differences as noise. 480p30 and 720p30 dropped 0 of 180 in both. Nodes and listeners stayed at 243 and 29. Post-GC heap rose about 49 KB from visit 5 to 250 in the new build, 45 KB in RC2.
+
+design/check.mjs: News alternates between 0 and 104 differing pixels on untouched RC2 source, at most 3 of 255 levels on rounded corners. Five runs of each build produced the same two renderings. References and checks were not changed.
+
+Not verified: TikTok live playback in this session (rate limited), Worker CPU time for grouped feeds on Cloudflare, and anything on MCU2.

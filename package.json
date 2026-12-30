@@ -5,7 +5,8 @@
   "private": true,
   "scripts": {
     "test": "node --test tests.mjs",
-    "browser": "node browser.mjs"
+    "browser": "node browser.mjs",
+    "resilience": "node --test --test-timeout=45000 resilience.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

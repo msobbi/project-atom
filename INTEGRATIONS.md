@@ -19,3 +19,15 @@ A top-level handoff retains the best chance of first-party login, gestures, soun
 [Official TikTok player messages](https://developers.tiktok.com/docs/en/embed-player) are accepted only from the active frame and the exact TikTok origin. A frame load event alone cannot establish that media is playable. Use the video's own controls. Previous and Next replace the single frame. Closing, hiding or leaving removes it. External links navigate the current tab. Full public URLs are normalised locally without resolving short links, retaining query strings or transferring account data.
 
 Instagram public post display depends on the author's embed permissions and the service. X content uses a separate sandboxed widget document. Widget initialization and actual post display are different outcomes. Both views retain an Open link if rendering fails. Reddit discussions still require the official site. No unofficial API or proxy is used.
+
+## X post rendering, resolved after RC2
+
+Two separate causes. The /post wrapper is sandboxed without allow-same-origin, and in that state widgets.js stops silently before creating the post frame. The old sample post 560070183650213889 has also been removed from X, so it could never have rendered. Adding allow-same-origin to /post was rejected because that page shares Atom's origin and would expose local storage, including the news code, to X scripts.
+
+The viewer now frames platform.twitter.com/embed/Tweet.html, the document that X's official widget itself creates. A live test confirmed visible post text and a SecurityError when that frame tries to read Atom storage. X documents the widget script, not this address, so X could change it without notice. Open on X does not depend on it. /post remains in the Worker but is no longer used by the viewer.
+
+## Reviewed 30 December 2026
+
+- TikTok [Data Portability API](https://developers.tiktok.com/docs/en/data-portability-api-get-started): official, consented export that can include liked and favourite videos, following and watch history. It needs an approved application plus Login Kit approval, typically 3 to 4 weeks. The pages do not state whether Australian accounts are eligible. It does not provide For You. The [Display API](https://developers.tiktok.com/docs/en/display-api-overview) covers only an account's own profile and uploads.
+- TikTok players can be [limited per domain](https://developers.tiktok.com/docs/en/embed-player). A 429 was observed identically in RC2, this build and TikTok's own player page.
+- Reddit's embed host answered 403 "blocked by network security" to the automated browser. No workaround was attempted. Embedded threads remain unverified.

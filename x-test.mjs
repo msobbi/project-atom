@@ -45,6 +45,10 @@ try {
         });
       assert.equal(await p.locator("#player a").getAttribute("href"), url);
       await p.click("[data-act=close]");
+      assert.equal(await p.locator("iframe").count(), 0);
+      // Chrome reports the end of another site's process slightly later.
+      for (let i = 0; i < 30 && p.frames().length > 1; i++)
+        await p.waitForTimeout(100);
       assert.equal(p.frames().length, 1);
     }),
   );

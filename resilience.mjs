@@ -287,3 +287,32 @@ test("a stalled network probe releases Diagnostics", async (t) => {
     /Network: failed or interrupted/,
   );
 });
+test("the X panel keeps its RC2 colour behind a light-scheme post", async (t) => {
+  const { page, go, act } = await atom(t, {
+    store: list("x", "https://x.com/who/status/123456"),
+    social: "<!doctype html><p>post</p>",
+  });
+  await go("x");
+  await act("play0");
+  await page.waitForFunction(() =>
+    /^Use Open/.test(document.querySelector("#loading").textContent),
+  );
+  const box = await page.locator("#player iframe").boundingBox();
+  const shot = await page.screenshot({
+    clip: {
+      x: box.x + box.width / 2,
+      y: box.y + box.height / 2,
+      width: 4,
+      height: 4,
+    },
+  });
+  const pixel = await page.evaluate(async (src) => {
+    const img = new Image();
+    img.src = "data:image/png;base64," + src;
+    await img.decode();
+    const c = document.createElement("canvas").getContext("2d");
+    c.drawImage(img, 0, 0);
+    return [...c.getImageData(1, 1, 1, 1).data].slice(0, 3);
+  }, shot.toString("base64"));
+  assert.deepEqual(pixel, [8, 14, 22]);
+});

@@ -290,9 +290,13 @@ export function open() {
     frame.allow = "fullscreen";
     frame.referrerPolicy = "no-referrer";
     // Safe with allow-same-origin only because X is a different origin.
-    if (x)
+    if (x) {
       frame.sandbox =
         "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox";
+      // Without a matching scheme Chrome paints an opaque white canvas here.
+      frame.style.colorScheme = "light";
+      frame.style.background = "#080e16";
+    }
     $(".screen").append(frame);
     // Flicking through posts must not start a full player for each one passed.
     const now = performance.now(),

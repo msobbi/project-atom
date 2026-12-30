@@ -12,7 +12,7 @@
 - [x] AI tag URL returned 404. Corrected using publisher feed metadata.
 - [x] Cloudflare rejected the initial RSS redirect policy. Constrained manual redirects and sent explicit RSS accept headers after upstream 406 responses. Confirmed all 13 sources.
 - [ ] Reproduce intermittent waits and frame drops on actual MCU2. Compare warm and cold results.
-- [ ] An official X widget iframe loaded on desktop. Verify post rendering under sandbox and Tesla cookie settings. Keep original-post navigation available.
+- [x] X post rendering under sandbox on desktop. See INTEGRATIONS.md. Tesla cookie settings are still untested.
 
 ## Blocked and upcoming
 
@@ -26,5 +26,13 @@
 
 - [x] Monochrome dock and the five revised views on https://atom-preview.example.workers.dev/
 - [x] Run severe throttling comparison and offline navigation. See PERFORMANCE.md.
-- [ ] Verify X post display beyond the fallback and test in the vehicle when available.
+- [x] Verify X post display beyond the fallback on desktop.
+- [ ] Test X post display in the vehicle when available.
 - [ ] Production remains RC1. Automatic review declined promotion without explicit approval. Keep using preview.
+
+## Needs an owner decision
+
+- [ ] Clock: atom.js ticks 60 seconds after load, not on the minute, so it can run up to a minute late and stays stale briefly after wake. Protected file.
+- [ ] TikTok likes and favourites through the Data Portability API, if Australian accounts qualify. Needs an application and new controls.
+- [ ] Publish this build to the preview address for parked testing.
+- [ ] Repeat the live TikTok playback test once the rate limit clears.
