@@ -21,6 +21,12 @@ try {
   await c.send("Emulation.setCPUThrottlingRate", { rate: 16 });
   p.setDefaultTimeout(10000);
   await p.goto(origin);
+  // Start from empty libraries. New visitors get suggestions that open at once.
+  await p.evaluate(() => {
+    for (const app of ["tiktok", "instagram", "x", "reddit"])
+      localStorage.setItem("atom.list." + app, "[]");
+  });
+  await p.reload();
   const go = async (app) => {
     await p.tap("#brand");
     await p.tap('.apps a[href="#' + app + '"]');
@@ -37,6 +43,7 @@ try {
     "https://www.tiktok.com/@scout2015/video/6718335390845095173?test=ignored",
   );
   await p.reload();
+  await act("close").catch(() => {});
   await act("play0");
   await p.waitForTimeout(5000);
   console.log("player", await p.innerText("#loading"));
@@ -83,6 +90,7 @@ try {
   assert.equal(await p.locator(".entry").count(), 2);
   await act("remove0");
   await add("https://www.instagram.com/p/fA9uwTtkSN/");
+  await act("close").catch(() => {});
   await act("play0");
   await p.waitForTimeout(4500);
   console.log(
@@ -93,6 +101,7 @@ try {
   await go("x");
   await add("@TwitterDev");
   await add("https://x.com/jack/status/20");
+  await act("close").catch(() => {});
   await act("play0");
   await p.waitForTimeout(4500);
   console.log(

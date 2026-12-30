@@ -26,7 +26,10 @@
 
 - [x] Verify that X posts really display, on desktop.
 - [x] 12-hour clock that turns over on the minute and is correct on wake.
-- [x] Update the launcher reference images and hashes for the 12-hour clock.
+- [x] Update the home reference images and hashes for the 12-hour clock.
 - [ ] Test X posts in the car.
 - [ ] TikTok likes and favourites through the Data Portability API, if Australian accounts qualify.
-- [ ] Repeat the live TikTok playback test once its rate limit clears.
+- [x] Play the TikTok feed with sound in Chrome and in the macOS WebKit engine.
+- [ ] Test swiping, sound and smoothness in the car.
+- [ ] Import a personal TikTok data file, so liked and saved videos can join the feed.
+- [ ] Approve new reference images for the TikTok, Instagram, Reddit and News screens.

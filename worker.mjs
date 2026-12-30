@@ -18,7 +18,48 @@ const feeds = guardian
     ["technology", "world", "business"].map(
       (s) => "https://feeds.bbci.co.uk/news/" + s + "/rss.xml",
     ),
+    // Today page: latest and top, Melbourne, Sydney, then technology.
+    [51120, 45910, 8057136].map(abc),
+    "https://www.theage.com.au/rss/national/victoria.xml",
+    abc(8055316),
+    "https://www.smh.com.au/rss/national/nsw.xml",
+    "https://feeds.arstechnica.com/arstechnica/index",
+    "https://techcrunch.com/feed/",
+    "https://9to5mac.com/feed/",
+    "https://www.wired.com/feed/rss",
+    // Personal topics: soccer, PSG, Apple, movies, Tesla.
+    "https://www.theguardian.com/football/rss",
+    "https://feeds.bbci.co.uk/sport/football/rss.xml",
+    "https://psgtalk.com/feed/",
+    "https://feeds.macrumors.com/MacRumors-All",
+    "https://www.slashfilm.com/feed/",
+    "https://variety.com/v/film/feed/",
+    "https://thedriven.io/tag/tesla/feed/",
+    "https://www.teslarati.com/feed/",
   );
+const publishers = [
+  "ABC News",
+  "ABC News",
+  "ABC News",
+  "The Age",
+  "ABC News",
+  "The Sydney Morning Herald",
+  "Ars Technica",
+  "TechCrunch",
+  "9to5Mac",
+  "WIRED",
+  "The Guardian",
+  "BBC Sport",
+  "PSG Talk",
+  "MacRumors",
+  "SlashFilm",
+  "Variety",
+  "The Driven",
+  "Teslarati",
+];
+function abc(id) {
+  return "https://www.abc.net.au/news/feed/" + id + "/rss.xml";
+}
 function clean(text) {
   return text
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
@@ -37,14 +78,15 @@ function clean(text) {
           nbsp: " ",
         })[k],
     )
+    .replace(/&#(\d{2,6});/g, (_, n) => String.fromCodePoint(n))
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
 export function parse(xml, i) {
   return xml
-    .split("<item>")
-    .slice(1, 17)
+    .split("<item>", 17)
+    .slice(1)
     .map((s) => {
       let field = (k) =>
         clean((s.split("<" + k + ">")[1] || "").split("</" + k + ">")[0]);
@@ -54,14 +96,17 @@ export function parse(xml, i) {
         url: field("link"),
         date: Date.parse(field("pubDate")),
         summary: desc.length > 220 ? desc.slice(0, 217) + "…" : desc,
-        source: i < 10 ? "The Guardian" : "BBC News",
+        source:
+          i < 10 ? "The Guardian" : i < 13 ? "BBC News" : publishers[i - 13],
       };
     })
     .filter(
       (a) =>
         a.title &&
         a.date &&
-        /^https:\/\/www\.(theguardian\.com|bbc\.(co\.uk|com))\//.test(a.url),
+        /^https:\/\/(www\.(theguardian\.com|bbc\.(co\.uk|com)|abc\.net\.au|theage\.com\.au|smh\.com\.au|wired\.com|macrumors\.com|slashfilm\.com|teslarati\.com)|arstechnica\.com|techcrunch\.com|9to5mac\.com|psgtalk\.com|variety\.com|thedriven\.io)\//.test(
+          a.url,
+        ),
     );
 }
 async function load(i, small) {

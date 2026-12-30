@@ -6,4 +6,6 @@ The Worker accepts GET and HEAD. There is no cookie-based Atom account, social t
 
 Cloudflare and publishers can process necessary request metadata. Loading a social embed or following a link contacts the named service. Atom does not upload diagnostic results or collect passwords. Use each provider’s own logout and clear site data separately on shared vehicles. Delete Atom data before transferring the car. If storage is unavailable, use browser controls. A future account integration needs consent, minimum scopes, state and PKCE, secure server-side token handling and revocation before release.
 
+TikTok frames receive Atom's origin as the referrer, never a path. TikTok meters embeds per website and rejects anonymous ones. Instagram and X frames still receive no referrer. Tapping TikTok or Instagram now contacts that service immediately, except in Data Saver.
+
 The X frame uses allow-same-origin only because it is served from platform.twitter.com. Never add that flag to a page served by Atom. Its messages are accepted only from the active frame and that exact origin, and can only change the status text.

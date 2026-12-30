@@ -8,15 +8,27 @@ Known limits include external account handoffs, browser-local storage, possible 
 
 Monochrome clock and compact dock. Expanded saved libraries and landscape single-post viewer, explicit public TikTok example, Instagram post and Reel links, X account shortcuts, Reddit community search and thread bookmarks. One compressed HTML response for the interface. Added connection loss behaviour and bounded news pagination. See PERFORMANCE.md for constrained tests and limitations.
 
-# Unreleased · after RC2 (local only, not deployed)
+# Unreleased · after RC2
 
-One visible change: the home clock is 12-hour with a small am/pm in the date's size and colour. index.html and mark.svg are untouched.
+The home screen has one visible change: the clock is 12-hour with a small am/pm in the date's size and colour. index.html and mark.svg are untouched.
 
 - Clock: turns over on the minute and corrects itself as soon as the screen wakes. RC2 updated 60 seconds after load, so it could run up to a minute late.
+- Built in, not links: TikTok opens straight into a playing video in TikTok's official player. Instagram opens on a creator's latest posts, and saved Reels play in place. Add a playlist link to add a channel. Nothing autoplays without a tap or in Data Saver.
+- TikTok: fixed the "rate limited" failures. TikTok meters players per website and Atom was hiding its address, which put it in an exhausted anonymous pool. Atom now sends its origin to TikTok only.
+- TikTok in Safari: fixed "Watch this video on TikTok" and failed playback. WebKit ignores a frame's referrer policy when an empty frame is added first and pointed at TikTok afterwards. The player now joins the page with its address already set.
+- TikTok is a feed you swipe. Up brings a random video from your creators, down goes back, a tap pauses. No creator twice in a row and no repeats until everything has been shown. Finished and unavailable videos move on by themselves. The Next and Previous buttons are gone.
+- TikTok: the next video waits muted and paused behind the current one, so a swipe starts it in under 0.1 s on a desktop, also at 6x CPU slowdown. Balanced mode only. Performance and Data Saver load one player at a time.
+- TikTok: sound stays on from one video to the next. If the browser refuses it the video carries on muted instead of stopping.
+- TikTok: 14 food, mukbang and tech creators to start with. The library lists creators, and removing one removes it from the feed.
+- Instagram and X reopen where they were left.
+- Library: paste several accounts or links at once, separated by spaces or commas.
+- Reddit: starts with r/soccer, r/apple, r/psg, r/movies and r/teslaaustralia.
+- News: Soccer, PSG, Apple, Movies and Tesla sections, fetched only when opened. These are news sites, not Reddit posts.
+- News: opens on Today with Breaking & latest, Melbourne, Sydney and Technology. New sources: ABC News, The Age, The Sydney Morning Herald, Ars Technica, TechCrunch, 9to5Mac and WIRED. City sections lead with stories that name the city. Only the feeds behind the current view are fetched.
 - X: public posts now show their real content. The viewer frames X's own embed document on X's origin, sandboxed. Open on X remains.
 - News: up to four feeds per request, a 25 second limit on stalled requests, and feeds that already arrived are kept when leaving the screen.
 - Players: flicking through a queue loads only the post you stop on. Offline notices are no longer overwritten.
 - Links: accepts Instagram /user/reel/ and /reels/ links, X photo and mobile links, TikTok photo posts, Reddit comment permalinks and u/ profiles, and links typed without https.
-- Launcher: an unchanged page revalidates with an ETag instead of downloading again.
+- Startup: an unchanged page revalidates with an ETag instead of downloading again.
 - Diagnostics: network checks stop after 60 seconds on a dead connection.
 - Tests: resilience.mjs (stubbed faults, no provider contact) and x-test.mjs (live).

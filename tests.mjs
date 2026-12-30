@@ -46,7 +46,7 @@ test("bounded network probe and restrictive headers", async () => {
     assert.equal((await r.arrayBuffer()).byteLength, n === 524288 ? n : 0);
   }
 });
-test("shipped launcher size and script policy", async () => {
+test("shipped page size and script policy", async () => {
   let code = execFileSync(process.execPath, ["pack.mjs"]);
   let packed = (
     await import("data:text/javascript;base64," + code.toString("base64"))
@@ -197,7 +197,7 @@ test("X posts use an isolated frame that cannot share Atom's origin", async () =
     /allow-same-origin/,
   );
 });
-test("an unchanged launcher revalidates without sending the page again", async () => {
+test("an unchanged page revalidates without sending the page again", async () => {
   const worker = await pack();
   const get = (tag) =>
     worker.fetch(
@@ -220,6 +220,44 @@ test("an unchanged launcher revalidates without sending the page again", async (
     );
   }
   assert.equal((await get('"stale-build-000000"')).status, 200);
+});
+test("city and technology feeds carry the right source and safe links", () => {
+  const item = (url, title = "T") =>
+    "<item><title>" +
+    title +
+    "</title><pubDate>Wed, 30 Dec 2026 02:28:07 GMT</pubDate><link>" +
+    url +
+    "</link></item>";
+  for (const [i, url, source] of [
+    [13, "https://www.abc.net.au/news/a", "ABC News"],
+    [15, "https://www.abc.net.au/news/a", "ABC News"],
+    [16, "https://www.theage.com.au/a", "The Age"],
+    [18, "https://www.smh.com.au/a", "The Sydney Morning Herald"],
+    [19, "https://arstechnica.com/a", "Ars Technica"],
+    [22, "https://www.wired.com/story/a", "WIRED"],
+    [24, "https://www.bbc.co.uk/sport/a", "BBC Sport"],
+    [25, "https://psgtalk.com/a", "PSG Talk"],
+    [26, "https://www.macrumors.com/a", "MacRumors"],
+    [27, "https://www.slashfilm.com/a", "SlashFilm"],
+    [28, "https://variety.com/a", "Variety"],
+    [29, "https://thedriven.io/a", "The Driven"],
+    [30, "https://www.teslarati.com/a", "Teslarati"],
+  ]) {
+    assert.equal(parse(item(url), i)[0].source, source);
+    assert.equal(
+      parse(item(url.replace(/\.(com|net|co|io)\b/, ".$1.evil")), i).length,
+      0,
+    );
+  }
+  assert.equal(
+    parse(item("https://arstechnica.com/a", "We don&#039;t &#60;b&#62;"), 19)[0]
+      .title,
+    "We don't",
+  );
+  assert.equal(
+    parse(item("https://arstechnica.com/a").repeat(100), 19).length,
+    16,
+  );
 });
 test("grouped feeds stay private, bounded and isolate one failure", async (t) => {
   const key = { headers: { "X-Atom-Key": "test" } },

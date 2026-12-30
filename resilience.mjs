@@ -78,6 +78,13 @@ async function atom(
     context,
     act: (a) => page.click('[data-act="' + a + '"]'),
     info: () => page.innerText("#info"),
+    // Apps open on content. Return to the library, then choose an entry.
+    play: async (n) => {
+      await page.click('[data-act="close"]');
+      log.social.length = 0;
+      await page.clock.runFor(700);
+      await page.click('[data-act="play' + n + '"]');
+    },
   };
 }
 const all = (ids) => Object.fromEntries(ids.map((i) => [i, stories(i)]));
@@ -86,9 +93,54 @@ const settled = (page) =>
     /cached|unavailable/.test(document.querySelector("#info").textContent),
   );
 const list = (app, ...urls) => ({ ["list." + app]: JSON.stringify(urls) });
+// Behaves like TikTok's real player. Loaded with autoplay it starts muted and
+// obeys commands. Loaded without, it stays silent and ignores them. Resuming a
+// paused player mutes it once more, just after Atom has asked for sound.
+const player = `<script>
+  const p = (type, value) =>
+    parent.postMessage({ "x-tiktok-player": true, type, value }, "*");
+  let state = 0,
+    refuse = false;
+  if (/autoplay=1/.test(location)) {
+    onmessage = (e) => {
+      const t = e.data.type;
+      if (t === "play") {
+        refuse = true;
+        p("onStateChange", (state = 1));
+      }
+      if (t === "pause") p("onStateChange", (state = 2));
+      if (t === "unMute") {
+        p("onMute", refuse);
+        refuse = false;
+      }
+      if (t === "mute") p("onMute", true);
+    };
+    p("onPlayerReady");
+    p("onMute", true);
+    p("onStateChange", (state = 1));
+  }
+</script>`;
+async function swipe(page, y = -200) {
+  const box = await page.locator("#cover").boundingBox();
+  const x = box.x + box.width / 2,
+    from = box.y + box.height / 2;
+  await page.mouse.move(x, from);
+  await page.mouse.down();
+  await page.mouse.move(x, from + y / 2);
+  await page.mouse.move(x, from + y);
+  await page.mouse.up();
+}
+const playingNow = (page) =>
+  page.waitForFunction(
+    () => document.querySelector("#loading")?.textContent === "Playing",
+  );
+const videoId = (page) =>
+  page.evaluate(
+    () => document.querySelector("#player iframe").src.match(/v1\/(\d+)/)[1],
+  );
 const tiktoks = Array.from({ length: 9 }, (_, i) => "671833539084509517" + i);
 
-test("News refresh needs at most four requests, two at a time", async (t) => {
+test("News opens on Today and loads only its ten feeds, two trips at a time", async (t) => {
   let active = 0,
     peak = 0;
   const { page, log, go } = await atom(t, {
@@ -104,11 +156,17 @@ test("News refresh needs at most four requests, two at a time", async (t) => {
   await settled(page);
   assert.deepEqual(
     log.feeds.flat().sort((a, b) => a - b),
-    [...Array(13).keys()],
+    [13, 14, 15, 16, 17, 18, 19, 20, 21, 22],
   );
-  assert.ok(log.feeds.length <= 4, log.feeds.length + " requests");
+  assert.ok(log.feeds.length <= 3, log.feeds.length + " requests");
   assert.ok(peak <= 2, "peak " + peak);
-  assert.equal(await page.locator("article").count(), 20);
+  assert.deepEqual(await page.locator("#stories h2").allTextContents(), [
+    "Breaking & latest",
+    "Melbourne",
+    "Sydney",
+    "Technology",
+  ]);
+  assert.ok((await page.locator("#stories .entry").count()) <= 20);
 });
 test("a stalled feed cannot lock News refresh", async (t) => {
   const { page, go, act, info } = await atom(t, {
@@ -116,7 +174,7 @@ test("a stalled feed cannot lock News refresh", async (t) => {
     feeds: (ids, call) => (call === 1 ? new Promise(() => {}) : all(ids)),
   });
   await go("news");
-  await page.waitForSelector("article");
+  await page.waitForSelector(".entry");
   await page.clock.fastForward(30000);
   await settled(page);
   assert.match(await info(), /feeds? unavailable/);
@@ -131,7 +189,7 @@ test("leaving News keeps feeds that already arrived", async (t) => {
     feeds: (ids, call) => (call === 1 ? all(ids) : new Promise(() => {})),
   });
   await go("news");
-  await page.waitForSelector("article");
+  await page.waitForSelector(".entry");
   await go("home");
   const kept = await page.evaluate(() =>
     Object.keys(JSON.parse(localStorage.getItem("atom.cache") || "{}")),
@@ -145,6 +203,13 @@ test("News pages stay bounded and usable offline", async (t) => {
   });
   await go("news");
   await settled(page);
+  await act("wide");
+  await act("filter:All");
+  await page.waitForFunction(() =>
+    /^Showing cached headlines • 23/.test(
+      document.querySelector("#info").textContent,
+    ),
+  );
   await context.setOffline(true);
   const seen = new Set();
   for (;;) {
@@ -154,73 +219,241 @@ test("News pages stay bounded and usable offline", async (t) => {
     if (!(await page.locator('[data-act="more"]').count())) break;
     await act("more");
   }
-  assert.equal(seen.size, 13 * 16);
+  assert.equal(seen.size, 23 * 16);
   const before = log.feeds.length;
   await act("refresh");
   assert.match(await info(), /^Offline/);
   assert.equal(log.feeds.length, before);
   await go("home");
   await go("news");
-  assert.equal(await page.locator("article").count(), 20);
+  // The stub gives one technology source, which is capped at two stories.
+  assert.equal(await page.locator("#stories .entry").count(), 17);
   assert.deepEqual(log.errors, []);
 });
-test("rapid Next taps load only the post you stop on", async (t) => {
-  const { page, log, go, act } = await atom(t, {
+test("rapid swipes load only the video you stop on", async (t) => {
+  const { page, log, go } = await atom(t, {
     store: list("tiktok", ...tiktoks),
   });
   await go("tiktok");
-  await act("play0");
-  for (let i = 0; i < 8; i++) {
-    await act("next");
-    await page.clock.runFor(150);
+  await page.waitForSelector("#cover");
+  for (let i = 0; i < 7; i++) {
+    await swipe(page);
+    await page.clock.runFor(100);
   }
   await page.clock.runFor(1000);
-  await page.waitForFunction(() =>
-    document.querySelector("#player iframe").src.includes("5178"),
-  );
-  assert.match(await page.innerText("#player small"), /9 \/ 9/i);
+  await page.waitForSelector("#player iframe");
   assert.equal(await page.locator("iframe").count(), 1);
-  assert.ok(log.social.length <= 2, log.social.length + " players loaded");
+  // Eight videos passed: the first, one immediate swipe, and the last.
+  assert.ok(log.social.length <= 3, log.social.length + " players loaded");
   await go("home");
   assert.equal(page.frames().length, 1);
 });
-test("a single Next tap starts loading immediately", async (t) => {
-  const { page, go, act } = await atom(t, {
+test("swiping up moves on at once and swiping down goes back", async (t) => {
+  const { page, go } = await atom(t, {
     store: list("tiktok", ...tiktoks),
+    social: player,
   });
   await go("tiktok");
-  await act("play0");
-  await page.clock.runFor(2000);
-  const src = await page.evaluate(() => {
-    document.querySelector('[data-act="next"]').click();
-    return document.querySelector("#player iframe").src;
+  assert.equal(await page.locator('[data-act="next"]').count(), 0);
+  const first = await videoId(page);
+  await page.clock.runFor(700);
+  await swipe(page);
+  const second = await videoId(page);
+  assert.notEqual(second, first);
+  await page.clock.runFor(700);
+  await swipe(page, 200);
+  assert.equal(await videoId(page), first);
+  await page.clock.runFor(700);
+  await swipe(page, 200);
+  assert.equal(await videoId(page), first, "nothing before the first");
+  await page.clock.runFor(700);
+  await swipe(page);
+  assert.equal(await videoId(page), second);
+});
+test("the feed shuffles creators and repeats nothing until all are seen", async (t) => {
+  const { page, go } = await atom(t);
+  await go("tiktok");
+  const who = [],
+    seen = [];
+  for (let i = 0; i < 40; i++) {
+    who.push(await page.innerText("#who"));
+    await page.clock.runFor(700);
+    await page.waitForSelector("#player iframe");
+    seen.push(await page.getAttribute("#player iframe", "src"));
+    await swipe(page);
+  }
+  assert.equal(new Set(seen).size, 40);
+  for (let i = 1; i < who.length; i++) assert.notEqual(who[i], who[i - 1]);
+  assert.ok(new Set(who).size >= 8, new Set(who).size + " creators");
+  await go("home");
+  await go("tiktok");
+  assert.ok(!seen.includes(await page.getAttribute("#player iframe", "src")));
+  const small = await atom(t, {
+    store: list("tiktok", ...tiktoks.slice(0, 3)),
   });
-  assert.match(src, /5171/);
+  await small.go("tiktok");
+  const ids = [];
+  for (let i = 0; i < 9; i++) {
+    await small.page.clock.runFor(700);
+    await small.page.waitForSelector("#player iframe");
+    ids.push(await videoId(small.page));
+    await swipe(small.page);
+  }
+  for (let i = 1; i < 9; i++) assert.notEqual(ids[i], ids[i - 1]);
+  assert.equal(new Set(ids.slice(0, 3)).size, 3);
+});
+test("sound stays on from one video to the next", async (t) => {
+  const { page, act } = await atom(t, { social: player });
+  await page.click(".apps a:nth-child(1)");
+  await playingNow(page);
+  assert.equal(await page.innerText("#mute"), "Unmute");
+  await act("mute");
+  await page.waitForFunction(
+    () => document.querySelector("#mute").textContent === "Mute",
+  );
+  await page.clock.runFor(1600);
+  await page.waitForFunction(
+    () => document.querySelectorAll("#player iframe").length === 2,
+  );
+  await page.waitForTimeout(200);
+  await swipe(page);
+  await playingNow(page);
+  for (let i = 0; i < 6; i++) {
+    await page.clock.runFor(300);
+    await page.waitForTimeout(30);
+  }
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#loading")?.textContent === "Playing" &&
+      document.querySelector("#mute").textContent === "Mute",
+  );
+});
+test("the next video is ready before the swipe, except in lighter modes", async (t) => {
+  const { page, log } = await atom(t, { social: player });
+  await page.click(".apps a:nth-child(1)");
+  await playingNow(page);
+  assert.equal(log.social.length, 1);
+  await page.clock.runFor(1600);
+  await page.waitForFunction(
+    () => document.querySelectorAll("#player iframe").length === 2,
+  );
+  await page.waitForTimeout(200);
+  assert.equal(log.social.length, 2);
+  const waiting = page.frames().find((f) => f.url() === log.social[1]);
+  assert.equal(await waiting.evaluate("state"), 2, "it waits paused");
+  assert.equal(await page.innerText("#loading"), "Playing");
+  await swipe(page);
+  await playingNow(page);
+  assert.equal(log.social.length, 2, "the waiting player was reused");
+  assert.equal(await page.locator("#player iframe").count(), 1);
+  assert.equal(await page.getAttribute("#player iframe", "src"), log.social[1]);
+  const light = await atom(t, {
+    social: player,
+    store: { mode: '"Performance"' },
+  });
+  await light.page.click(".apps a:nth-child(1)");
+  await playingNow(light.page);
+  await light.page.clock.runFor(5000);
+  assert.equal(await light.page.locator("#player iframe").count(), 1);
+});
+test("tapping the video pauses and resumes it", async (t) => {
+  const { page } = await atom(t, { social: player });
+  await page.click(".apps a:nth-child(1)");
+  await playingNow(page);
+  await page.click("#cover");
+  await page.waitForFunction(
+    () => document.querySelector("#loading")?.textContent === "Paused",
+  );
+  await page.click("#cover");
+  await playingNow(page);
+});
+test("a browser that refuses sound keeps playing, muted", async (t) => {
+  // Safari pauses the video when a script turns its sound on.
+  const { page, act } = await atom(t, {
+    social: player.replace(
+      'p("onMute", refuse);',
+      'p("onMute", false); p("onStateChange", (state = 2));',
+    ),
+  });
+  await page.click(".apps a:nth-child(1)");
+  await playingNow(page);
+  await act("mute");
+  await page.waitForFunction(() =>
+    /without sound/.test(document.querySelector("#loading")?.textContent),
+  );
+  assert.equal(await page.innerText("#mute"), "Unmute");
+  assert.equal(await page.innerText("#toggle"), "Pause");
+  await page.clock.runFor(700);
+  await swipe(page);
+  // The next video tries for sound again and must also keep playing.
+  await page.waitForFunction(() =>
+    /^Playing/.test(document.querySelector("#loading")?.textContent),
+  );
+  for (let i = 0; i < 6; i++) {
+    await page.clock.runFor(200);
+    await page.waitForTimeout(30);
+  }
+  assert.match(await page.innerText("#loading"), /^Playing without sound/);
+  // A pause the driver asked for is still a pause.
+  await act("toggle");
+  await page.waitForFunction(
+    () => document.querySelector("#loading")?.textContent === "Paused",
+  );
+});
+test("a video opened without a tap starts at the first tap", async (t) => {
+  const { context, page, log } = await atom(t, { social: player });
+  await context.addInitScript(() => (location.hash = "tiktok"));
+  await page.reload();
+  await page.waitForSelector("#player iframe");
+  assert.match(log.social[0], /autoplay=0/);
+  await page.click("#cover");
+  await page.clock.runFor(700);
+  await playingNow(page);
+  assert.equal(
+    log.social[1],
+    log.social[0].replace("autoplay=0", "autoplay=1"),
+  );
+});
+test("a removed creator never appears in the feed", async (t) => {
+  const { page, go } = await atom(t, {
+    store: list(
+      "tiktok",
+      "https://www.tiktok.com/@carterpcs",
+      "https://www.tiktok.com/@meimuks",
+      "https://www.tiktok.com/@nobody.known",
+    ),
+  });
+  await go("tiktok");
+  for (let i = 0; i < 12; i++) {
+    assert.match(await page.innerText("#who"), /^@(carterpcs|meimuks)$/);
+    await page.clock.runFor(700);
+    await swipe(page);
+  }
 });
 test("the offline notice is not replaced by a slow-load notice", async (t) => {
-  const { page, go, act, context } = await atom(t, {
+  const { page, go, context, play } = await atom(t, {
     store: list("tiktok", ...tiktoks),
   });
   await go("tiktok");
   await context.setOffline(true);
-  await act("play0");
+  await play(0);
   await page.clock.fastForward(25000);
   assert.match(await page.innerText("#loading"), /^Offline/);
 });
 test("X shows an unavailable post only on word from the active X frame", async (t) => {
-  const { page, go, act } = await atom(t, {
+  const { page, go, play } = await atom(t, {
     store: list("x", "https://x.com/who/status/123456"),
     social: "<script>onmessage=e=>parent.postMessage(e.data,'*')</script>post",
   });
   await go("x");
-  await act("play0");
+  await play(0);
   const frame = page.locator("#player iframe");
   assert.ok((await frame.getAttribute("src")).startsWith(X + "/"));
   const sandbox = (await frame.getAttribute("sandbox")) || "";
   assert.match(sandbox, /allow-scripts/);
   assert.doesNotMatch(sandbox, /allow-top-navigation|allow-forms/);
   await page.waitForFunction(() =>
-    /^Use Open/.test(document.querySelector("#loading").textContent),
+    /^Use Open/.test(document.querySelector("#loading")?.textContent),
   );
   const missing = { "twttr.embed": { method: "twttr.private.no_results" } };
   await page.evaluate((m) => postMessage(m, "*"), missing);
@@ -233,7 +466,7 @@ test("X shows an unavailable post only on word from the active X frame", async (
   );
   await page.waitForFunction(
     () =>
-      document.querySelector("#loading").textContent ===
+      document.querySelector("#loading")?.textContent ===
       "This post is unavailable.",
   );
   assert.equal(
@@ -264,11 +497,15 @@ test("full or damaged storage does not break any screen", async (t) => {
     assert.doesNotMatch(await page.innerText("main"), /Unable to open/, s);
   }
   await go("tiktok");
+  await page.click('[data-act="close"]');
+  const start = await page.locator(".entry").count();
+  assert.ok(start > 0);
   await page.fill("#add input", "@someone");
   await page.click("#add button");
   await go("home");
   await go("tiktok");
-  assert.equal(await page.locator(".entry").count(), 1);
+  // The starting channels stand in for the damaged list, plus the new one.
+  assert.equal(await page.locator(".entry").count(), start + 1);
   assert.deepEqual(log.errors, []);
 });
 test("a stalled network probe releases Diagnostics", async (t) => {
@@ -293,14 +530,14 @@ test("a stalled network probe releases Diagnostics", async (t) => {
   );
 });
 test("the X panel keeps its RC2 colour behind a light-scheme post", async (t) => {
-  const { page, go, act } = await atom(t, {
+  const { page, go, play } = await atom(t, {
     store: list("x", "https://x.com/who/status/123456"),
     social: "<!doctype html><p>post</p>",
   });
   await go("x");
-  await act("play0");
+  await play(0);
   await page.waitForFunction(() =>
-    /^Use Open/.test(document.querySelector("#loading").textContent),
+    /^Use Open/.test(document.querySelector("#loading")?.textContent),
   );
   const box = await page.locator("#player iframe").boundingBox();
   const shot = await page.screenshot({
@@ -320,6 +557,197 @@ test("the X panel keeps its RC2 colour behind a light-scheme post", async (t) =>
     return [...c.getImageData(1, 1, 1, 1).data].slice(0, 3);
   }, shot.toString("base64"));
   assert.deepEqual(pixel, [8, 14, 22]);
+});
+test("city sections lead with stories about that city", async (t) => {
+  const now = Date.parse("2026-12-30T13:00:00+11:00");
+  const story = (title, age, n) => ({
+    title,
+    url: "https://www.theage.com.au/" + n,
+    date: now - age * 3600000,
+    summary: "",
+    source: "The Age",
+  });
+  const { page, go } = await atom(t, {
+    store: { key: JSON.stringify(KEY) },
+    feeds: (ids) =>
+      Object.fromEntries(
+        ids.map((i) => [
+          i,
+          i === 16
+            ? [
+                story("A letter about Cuba", 1, 1),
+                story("Melbourne trains return", 5, 2),
+                story("Old Melbourne story", 80, 3),
+              ]
+            : [],
+        ]),
+      ),
+  });
+  await go("news");
+  await settled(page);
+  assert.deepEqual(
+    await page
+      .locator("#stories section:nth-child(2) summary span")
+      .allTextContents(),
+    ["Melbourne trains return", "A letter about Cuba", "Old Melbourne story"],
+  );
+});
+test("TikTok opens on a playing video and names its site to TikTok", async (t) => {
+  const { page, log } = await atom(t);
+  const referers = [];
+  page.on("request", (r) => {
+    if (r.url().includes("tiktok.com/player"))
+      referers.push(r.headers().referer);
+  });
+  await page.click(".apps a:nth-child(1)");
+  await page.waitForSelector(".viewing #player iframe");
+  await page.waitForFunction(() => document.querySelector("iframe").src);
+  await page.waitForTimeout(200);
+  assert.equal(log.social.length, 1);
+  assert.match(log.social[0], /\/player\/v1\/\d+\?autoplay=1/);
+  assert.deepEqual(referers, [origin + "/"]);
+  await page.click('#player a[href="#home"]');
+  await page.waitForSelector(".apps");
+  assert.equal(await page.locator("iframe").count(), 0);
+});
+test("a player joins the page only once it has its address", async (t) => {
+  // Safari sends no referrer, so TikTok refuses to play, when an empty frame is
+  // placed first and pointed at TikTok afterwards. Chrome does not show this.
+  const { context, page } = await atom(t);
+  await context.addInitScript(() => {
+    window.placed = [];
+    const append = Element.prototype.append;
+    Element.prototype.append = function (...nodes) {
+      for (const n of nodes)
+        if (n.tagName === "IFRAME")
+          window.placed.push([n.getAttribute("src"), n.referrerPolicy]);
+      return append.apply(this, nodes);
+    };
+  });
+  await page.reload();
+  await page.click(".apps a:nth-child(1)");
+  await page.waitForSelector("iframe[src]");
+  await page.clock.runFor(700);
+  await swipe(page);
+  await page.waitForTimeout(300);
+  const placed = await page.evaluate(() => window.placed);
+  assert.equal(placed.length, 2);
+  for (const [src, policy] of placed) {
+    assert.match(src || "", /^https:\/\/www\.tiktok\.com\/player/);
+    assert.equal(policy, "origin");
+  }
+});
+test("nothing starts by itself without a tap, or in Data Saver", async (t) => {
+  const quiet = await atom(t);
+  // A fresh load straight into TikTok, as when it is the startup app.
+  await quiet.context.addInitScript(() => (location.hash = "tiktok"));
+  await quiet.page.reload();
+  await quiet.page.waitForSelector("iframe");
+  await quiet.page.waitForTimeout(300);
+  assert.match(quiet.log.social[0], /autoplay=0/);
+  const saver = await atom(t, { store: { mode: '"Data Saver"' } });
+  await saver.page.click(".apps a:nth-child(1)");
+  await saver.page.waitForSelector("#queue .entry");
+  assert.equal(await saver.page.locator("iframe").count(), 0);
+  assert.equal(saver.log.social.length, 0);
+});
+test("a finished video continues to the next one", async (t) => {
+  const { page, log } = await atom(t, {
+    store: list("tiktok", ...tiktoks.slice(0, 2)),
+    social:
+      "<script>setTimeout(()=>parent.postMessage({'x-tiktok-player':true,type:'onStateChange',value:0},'*'),300)</script>",
+  });
+  await page.click(".apps a:nth-child(1)");
+  await page.clock.runFor(1000);
+  for (let i = 0; i < 20 && log.social.length < 2; i++) {
+    await page.clock.runFor(500);
+    await page.waitForTimeout(50);
+  }
+  assert.ok(log.social.length >= 2);
+  assert.notEqual(log.social[0], log.social[1]);
+});
+test("a removed channel stays removed", async (t) => {
+  const { page, go, act } = await atom(t);
+  await go("tiktok");
+  await act("close");
+  const count = await page.locator("#queue .entry").count();
+  assert.ok(count >= 10 && count <= 24);
+  for (let i = count; i; i--) await act("remove0");
+  await go("home");
+  await go("tiktok");
+  assert.equal(await page.locator("iframe, #queue .entry").count(), 0);
+  await act("suggest");
+  assert.equal(await page.locator("#queue .entry").count(), count);
+});
+test("an unavailable video is skipped, without looping forever", async (t) => {
+  const { page, log } = await atom(t, {
+    store: list("tiktok", ...tiktoks.slice(0, 2)),
+    social:
+      "<script>setTimeout(()=>parent.postMessage({'x-tiktok-player':true,type:'onPlayerError',value:{errorCode:1001}},'*'),50)</script>",
+  });
+  await page.click(".apps a:nth-child(1)");
+  for (let i = 0; i < 8; i++) {
+    await page.clock.runFor(1000);
+    await page.waitForTimeout(100);
+  }
+  assert.equal(log.social.length, 2);
+  assert.match(await page.innerText("#loading"), /unavailable/);
+});
+test("a busy TikTok is explained and never retried by itself", async (t) => {
+  const { page, log } = await atom(t, {
+    store: list("tiktok", ...tiktoks.slice(0, 2)),
+    social:
+      "<script>setTimeout(()=>parent.postMessage({'x-tiktok-player':true,type:'onPlayerError',value:{errorCode:2005}},'*'),50)</script>",
+  });
+  await page.click(".apps a:nth-child(1)");
+  await page.waitForFunction(() =>
+    /busy/.test(document.querySelector("#loading")?.textContent),
+  );
+  await page.clock.runFor(5000);
+  assert.equal(log.social.length, 1);
+});
+test("Instagram reopens where it was left", async (t) => {
+  const { page, go, act } = await atom(t);
+  await go("instagram");
+  await act("next");
+  await go("home");
+  await go("instagram");
+  assert.match(await page.innerText("aside small"), /· 2 \/ 4/);
+});
+test("several accounts can be added at once", async (t) => {
+  const { page, go, act } = await atom(t, {
+    store: { "list.instagram": "[]" },
+  });
+  await go("instagram");
+  await page.fill("#add input", "@one, two\nthree  bad/link/here");
+  await page.click("#add button");
+  assert.equal(await page.locator("#queue .entry").count(), 3);
+  assert.match(await page.innerText("#msg"), /bad\/link\/here/);
+  assert.match(await page.innerText("#queue .entry >> nth=0"), /@one/);
+});
+test("Reddit starts with five communities", async (t) => {
+  const { page, go, log } = await atom(t);
+  await go("reddit");
+  const text = await page.innerText("#queue");
+  for (const name of ["soccer", "apple", "psg", "movies", "teslaaustralia"])
+    assert.ok(text.includes("r/" + name), name);
+  assert.equal(log.social.length, 0);
+});
+test("personal news topics load only when opened", async (t) => {
+  const { page, go, act, log } = await atom(t, {
+    store: { key: JSON.stringify(KEY) },
+    feeds: (ids) => Object.fromEntries(ids.map((i) => [i, stories(i)])),
+  });
+  await go("news");
+  await page.waitForFunction(() =>
+    /Showing/.test(document.querySelector("#info").textContent),
+  );
+  assert.ok(log.feeds.flat().every((i) => i >= 13 && i <= 22));
+  assert.equal(await page.locator("#stories section").count(), 4);
+  log.feeds.length = 0;
+  await act("filter:PSG");
+  await page.waitForSelector("article");
+  assert.deepEqual(log.feeds, [[25]]);
 });
 const face = (page) =>
   page.evaluate(() =>

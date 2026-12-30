@@ -10,8 +10,16 @@ import {
   page,
   link,
   esc,
+  mode,
 } from "./atom.js";
 import { item } from "./library.js";
+import { feed, picks, creators } from "./feed.js";
+// First-run channels. Public playlists and creators, never presented as For You.
+const starters = {
+  tiktok: Object.keys(creators),
+  instagram: ["biteswithlily", "melbfoodieee", "9news", "mkbhd"],
+  reddit: ["r/soccer", "r/apple", "r/psg", "r/movies", "r/teslaaustralia"],
+};
 export function open() {
   const app = route,
     tt = app === "tiktok",
@@ -41,14 +49,14 @@ export function open() {
             News: "search?q=news",
           };
   const hint = tt
-    ? "Video link, ID or @creator"
+    ? "Playlist or video link, or @creator"
     : ig
-      ? "Reel link, post link or @creator"
+      ? "@creators, posts or Reel links"
       : rd
         ? "r/community or thread link"
         : "Post link or @account";
-  const example = item("tiktok", "@scout2015/video/6718335390845095173");
-  let list = get(key, [])
+  const suggested = (starters[app] || []).map((raw) => item(app, raw));
+  let list = get(key, starters[app] || [])
       .map((raw) => item(app, raw))
       .filter(Boolean),
     index = 0,
@@ -57,10 +65,10 @@ export function open() {
     starter,
     shown = -1000,
     frame,
-    startY,
-    playing = false,
-    muted = false;
+    startY;
   const url = (o) => base + o.path;
+  const stream = tt && feed(() => list);
+  const playable = (o) => (tt ? picks(o).length : o.player);
   const persist = () =>
     save(
       key,
@@ -84,7 +92,7 @@ export function open() {
     title +
     ". Return with browser Back.</small></section><section><h2>" +
     (tt
-      ? "Your queue"
+      ? "Your channels"
       : ig
         ? "Creators & Reels"
         : rd
@@ -101,7 +109,7 @@ export function open() {
         .map(
           (o, i) =>
             '<div class="entry">' +
-            (o.player
+            (playable(o)
               ? btn((tt ? "Play · " : "View · ") + o.label, "play" + i)
               : link(o.label + " ↗", url(o))) +
             btn("Remove", "remove" + i) +
@@ -111,7 +119,7 @@ export function open() {
                 link("Top today ↗", url(o) + "top/?t=day") +
                 btn("Search here", "scope" + i) +
                 "</div>"
-              : ig && !o.player
+              : o.profile
                 ? link("Reels ↗", url(o) + "reels/")
                 : rd
                   ? link("Classic ↗", "https://old.reddit.com/" + o.path)
@@ -123,11 +131,13 @@ export function open() {
         ? ""
         : "<small>Saved on this device. " +
           (tt
-            ? "Only public posts you choose appear here."
+            ? "Only public creators and videos appear here."
             : "Add a link or name above.") +
           "</small>") +
-      (tt && !list.some((o) => o.player)
-        ? '<div class="row">' + btn("Try a public sample", "sample") + "</div>"
+      (suggested.some((s) => !list.some((o) => o.id === s.id))
+        ? '<div class="row">' +
+          btn("Add suggested channels", "suggest") +
+          "</div>"
         : "");
   }
   draw();
@@ -138,7 +148,7 @@ export function open() {
     if (!q) return;
     if (ig) {
       let o = item(app, q);
-      if (!o || o.player) {
+      if (!o || !o.profile) {
         $("#hint").textContent = "Enter a valid Instagram username.";
         return;
       }
@@ -154,6 +164,35 @@ export function open() {
   };
   $("#add").onsubmit = (e) => {
     e.preventDefault();
+    const parts = e.target.elements[0].value.split(/[\s,]+/).filter(Boolean);
+    if (parts.length > 1) {
+      // A pasted list. Good names are kept and the rest are reported.
+      const good = [],
+        bad = [];
+      for (const part of parts) {
+        const o = item(app, part);
+        if (!o) bad.push(part);
+        else if (!good.some((g) => g.id === o.id)) good.push(o);
+      }
+      const all = good.concat(
+        list.filter((o) => !good.some((g) => g.id === o.id)),
+      );
+      if (all.length > 24) {
+        $("#msg").textContent =
+          "That makes " +
+          all.length +
+          ". The limit is 24, so remove some first.";
+        return;
+      }
+      list = all;
+      persist();
+      $("#msg").textContent = bad.length
+        ? "Not recognised: " + bad.join(", ").slice(0, 200)
+        : "";
+      if (good.length) e.target.reset();
+      draw();
+      return;
+    }
     let v = item(app, e.target.elements[0].value);
     if (!v) {
       $("#msg").textContent =
@@ -171,13 +210,6 @@ export function open() {
     e.target.reset();
     draw();
   };
-  function send(type) {
-    if (frame && tt)
-      frame.contentWindow.postMessage(
-        { "x-tiktok-player": true, type },
-        "https://www.tiktok.com",
-      );
-  }
   function clear() {
     clearTimeout(timer);
     clearTimeout(starter);
@@ -186,14 +218,15 @@ export function open() {
       frame.remove();
       frame = null;
     }
-    playing = muted = false;
     document.body.classList.remove("viewing");
   }
   function close() {
+    if (tt) return stream.close();
     clear();
     $("#player").innerHTML = "";
   }
   function status(s) {
+    if (tt) return stream.status(s);
     if (frame && $("#loading").textContent !== s) $("#loading").textContent = s;
   }
   function message(e) {
@@ -210,62 +243,12 @@ export function open() {
       }
       return;
     }
-    if (
-      !tt ||
-      !frame ||
-      e.source !== frame.contentWindow ||
-      e.origin !== "https://www.tiktok.com" ||
-      !e.data
-    )
-      return;
-    let data = e.data;
-    if (typeof data === "string") {
-      if (data.length > 4096) return;
-      try {
-        data = JSON.parse(data);
-      } catch {
-        return;
-      }
-    }
-    if (!data || data["x-tiktok-player"] !== true) return;
-    const { type, value } = data;
-    if (type === "onPlayerReady") {
-      clearTimeout(timer);
-      status("Tap the video to start.");
-    }
-    if (type === "onStateChange") {
-      clearTimeout(timer);
-      playing = value === 1;
-      $("#toggle").hidden = false;
-      $("#toggle").textContent = playing ? "Pause" : "Play";
-      status(
-        {
-          "-1": "Tap to play",
-          0: "Finished",
-          1: "Playing",
-          2: "Paused",
-          3: "Buffering…",
-        }[value] || "Ready",
-      );
-    }
-    if (type === "onMute") {
-      muted = !!value;
-      $("#mute").hidden = false;
-      $("#mute").textContent = muted ? "Unmute" : "Mute";
-    }
-    if (type === "onPlayerError") {
-      clearTimeout(timer);
-      status(
-        value && value.errorCode === 1001
-          ? "This post is unavailable."
-          : "Playback failed. Retry or open TikTok.",
-      );
-    }
   }
   function show(i) {
     clear();
     index = (i + queue.length) % queue.length;
     const o = queue[index];
+    save("at." + app, o.id);
     document.body.classList.add("viewing");
     $("#player").innerHTML =
       '<div class="screen"></div><aside><small>' +
@@ -277,17 +260,15 @@ export function open() {
       "</small><h2>" +
       esc(o.label) +
       '</h2><p id="loading" role="status">Loading…</p><div class="row">' +
-      (tt
-        ? '<button hidden id="toggle" data-act="toggle">Play</button><button hidden id="mute" data-act="mute">Mute</button>'
-        : "") +
       (queue.length > 1 ? btn("Previous", "prev") + btn("Next", "next") : "") +
       btn("Retry", "retry") +
       link("Open ↗", url(o)) +
-      btn("Close", "close", true) +
+      btn("Library", "close") +
+      link("‹ Home", "#home") +
       "</div></aside>";
     frame = document.createElement("iframe");
     frame.title = title + " public post";
-    frame.allow = "fullscreen";
+    frame.allow = "autoplay; fullscreen; encrypted-media";
     frame.referrerPolicy = "no-referrer";
     // Safe with allow-same-origin only because X is a different origin.
     if (x) {
@@ -297,7 +278,6 @@ export function open() {
       frame.style.colorScheme = "light";
       frame.style.background = "#080e16";
     }
-    $(".screen").append(frame);
     // Flicking through posts must not start a full player for each one passed.
     const now = performance.now(),
       wait = now - shown < 600 ? 350 : 0;
@@ -309,12 +289,13 @@ export function open() {
           clearTimeout(timer);
           if ($("#loading").textContent === "Loading…")
             status(
-              tt
-                ? "Tap the video to start."
+              o.profile
+                ? "Tap a post to open it on Instagram."
                 : "Use Open if the post is unavailable.",
             );
         }
       };
+      $(".screen").append(frame);
     }
     if (wait) starter = setTimeout(start, wait);
     else start();
@@ -330,9 +311,13 @@ export function open() {
   }
   main.onclick = (e) => {
     let a = e.target.dataset.act || "";
-    if (a === "sample") {
-      queue = [example];
-      show(0);
+    if (a === "suggest") {
+      list = [
+        ...list,
+        ...suggested.filter((s) => !list.some((o) => o.id === s.id)),
+      ].slice(0, 24);
+      persist();
+      draw();
     }
     if (a.startsWith("scope")) {
       let path = list[+a.slice(5)].path;
@@ -355,14 +340,14 @@ export function open() {
       persist();
       draw();
     }
+    if (tt && a.startsWith("play")) return stream.open(list[+a.slice(4)]);
+    if (tt && ["retry", "toggle", "mute"].includes(a)) return stream.act(a);
     if (a.startsWith("play")) {
       queue = list.filter((o) => o.player);
       show(queue.indexOf(list[+a.slice(4)]));
     }
     if (["prev", "next", "retry"].includes(a))
       show(index + (a === "next" ? 1 : a === "prev" ? -1 : 0));
-    if (a === "toggle") send(playing ? "pause" : "play");
-    if (a === "mute") send(muted ? "unMute" : "mute");
     if (a === "close") close();
   };
   function touch(e) {
@@ -378,10 +363,11 @@ export function open() {
       show(index + (e.changedTouches[0].clientY < startY ? 1 : -1));
   }
   function hide() {
-    if (document.hidden && frame) close();
+    if (document.hidden && (frame || (tt && stream.active()))) close();
   }
   function offline() {
     clearTimeout(timer);
+    if (tt) stream.halt();
     status("Connection lost. Retry after reconnecting.");
   }
   function online() {
@@ -397,8 +383,21 @@ export function open() {
   ];
   for (const [target, event, fn] of events)
     target.addEventListener(event, fn, { passive: true });
+  // Open on content. The library is one tap away.
+  const ready = mode !== "Data Saver" && navigator.onLine;
+  queue = list.filter((o) => o.player);
+  if (tt) {
+    if (ready && list.some(playable)) stream.open();
+  } else if (queue.length && ready)
+    show(
+      Math.max(
+        0,
+        queue.findIndex((o) => o.id === get("at." + app, "")),
+      ),
+    );
   return () => {
     clear();
+    if (tt) stream.stop();
     for (const [target, event, fn] of events)
       target.removeEventListener(event, fn);
   };

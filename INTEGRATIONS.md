@@ -31,3 +31,20 @@ The viewer now frames platform.twitter.com/embed/Tweet.html, the document that X
 - TikTok [Data Portability API](https://developers.tiktok.com/docs/en/data-portability-api-get-started): official, consented export that can include liked and favourite videos, following and watch history. It needs an approved application plus Login Kit approval, typically 3 to 4 weeks. The pages do not state whether Australian accounts are eligible. It does not provide For You. The [Display API](https://developers.tiktok.com/docs/en/display-api-overview) covers only an account's own profile and uploads.
 - TikTok players can be [limited per domain](https://developers.tiktok.com/docs/en/embed-player). A 429 was observed identically in RC2, this build and TikTok's own player page.
 - Reddit's embed host answered 403 "blocked by network security" to the automated browser. No workaround was attempted. Embedded threads remain unverified.
+
+## Built-in viewing, 31 December 2026
+
+- TikTok's [embed player](https://developers.tiktok.com/docs/en/embed-player) documents listType=playlist and list. A numeric public playlist ID plays the whole playlist in one frame. Verified with sound under Atom's own address. Starting channels were chosen for recent videos. Many public playlists are years out of date, so check dates before adding defaults. For You, Following and search still need TikTok itself: its site refuses framing.
+- The earlier 429 results, including TikTok's player opened directly, had no referrer. The same request with a site referrer succeeded and without one returned "request quota exceeded". Loopback addresses are also throttled, so test TikTok under a real host name.
+- TikTok creator embeds show ten small previews. Not used, because they are not a real player.
+- Instagram creator grids and individual Reels render in a frame. Tapping a post in a grid opens Instagram. The personal feed refuses framing.
+- X home and lists refuse framing. X's public timeline widget returned 429 here, so only individual posts are built in.
+- Reddit is reported to have ended public RSS in November 2026 and stopped taking new API requests in October 2026. No supported way to read Reddit inside Atom was found.
+- The Guardian can answer an RSS request with a browser challenge page. Today does not depend on it.
+- WebKit: playback failed in Safari with error 2005 because no referrer was sent. Reproduced with the macOS WebKit engine, old and fixed builds side by side: 429 before, 200 after. Test TikTok in WebKit as well as Chrome.
+- TikTok answered 403 to this development connection after many automated checks. Keep provider checks few and spaced out.
+- Starting videos are fixed links chosen by hand on 31 December 2026, so the mix ages until it is updated. The playlists are maintained by their creators.
+- Instagram: Meta ended the Basic Display API in December 2024. Its remaining APIs serve professional accounts and offer no home feed, so accounts are chosen by hand.
+- Reddit: no official way to show a whole community on another site was found. Only single posts can be embedded.
+- TikTok player behaviour, measured 31 December 2026. The index parameter only reaches the first 15 videos of a playlist. Loaded without autoplay the player never reports ready and ignores play, so a waiting player has to start muted and be paused. Resuming it mutes it again a moment later. In WebKit, sound turned on without a touch behind it pauses the video, while real taps and swipes are accepted.
+- The feed holds about 300 videos: recent ones chosen by hand and the first 15 of selected playlists. public/feed.js lists them.

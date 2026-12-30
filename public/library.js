@@ -33,6 +33,27 @@ export function item(app, raw) {
   }
   let match;
   if (app === "tiktok") {
+    // A creator's public playlist. TikTok's player runs all of it in one frame.
+    match = path.match(
+      /^@([\w.]{1,30})\/playlist\/([^/?#"<>]{1,300})-(\d{10,22})$/,
+    );
+    if (match) {
+      let name = match[2];
+      try {
+        name = decodeURIComponent(name);
+      } catch {}
+      return {
+        id: "list/" + match[3],
+        label: name.slice(0, 40) + " · @" + match[1],
+        path,
+        list: true,
+        player:
+          "https://www.tiktok.com/player/v1/" +
+          match[3] +
+          "?autoplay=0&listType=playlist&list=" +
+          match[3],
+      };
+    }
     match = path.match(/^(?:@([\w.]{1,30})\/(?:video|photo)\/)?(\d{10,22})$/);
     if (match)
       return {
@@ -109,5 +130,9 @@ export function item(app, raw) {
         (app === "tiktok" ? "@" : "") +
         handle +
         (app === "instagram" ? "/" : ""),
+      ...(app === "instagram" && {
+        profile: true,
+        player: "https://www.instagram.com/" + handle + "/embed/",
+      }),
     };
 }

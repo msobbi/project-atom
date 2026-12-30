@@ -14,4 +14,6 @@ The news renderer caps mounted rows at 20, 10 or 8 according to mode. Pagination
 
 ## After RC2
 
-/feeds accepts one to four distinct feed numbers and returns each result or null, so one failing publisher does not affect the others. The browser still makes at most two requests at once. A complete refresh uses 4 Worker requests instead of 13. /feed remains for tabs already open on an older build. pack.mjs hashes the finished Worker, page and headers together, into the launcher ETag, so any change invalidates the stored copy.
+/feeds accepts one to four distinct feed numbers and returns each result or null, so one failing publisher does not affect the others. The browser still makes at most two requests at once. A complete refresh uses 4 Worker requests instead of 13. /feed remains for tabs already open on an older build. pack.mjs hashes the finished Worker, page and headers together, into the page ETag, so any change invalidates the stored copy.
+
+TikTok runs in public/feed.js as a shuffled feed. It keeps one player on screen and, in Balanced mode, a second one started muted and paused behind it, so a swipe only has to resume it. Performance and Data Saver keep a single player. A player is always given its address before it joins the page, because WebKit otherwise drops the referrer that TikTok requires. News fetches only the feeds behind the current section.

@@ -21,6 +21,10 @@ try {
     uploadThroughput: 96000 / 8,
   });
   page.setDefaultTimeout(60000);
+  // Apps open on provider players. Repeated visits must not load them.
+  await c.send("Network.setBlockedURLs", {
+    urls: ["*tiktok.com*", "*instagram.com*", "*twitter.com*"],
+  });
   await page.goto(
     process.env.ORIGIN || "http://127.0.0.1:4173",
   );
