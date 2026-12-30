@@ -26,7 +26,7 @@
 
 - [x] Verify that X posts really display, on desktop.
 - [x] 12-hour clock that turns over on the minute and is correct on wake.
-- [ ] Update the launcher reference images and hashes for the 12-hour clock. Until then design/check.mjs reports the four home screens, atom.js and atom.css as changed.
+- [x] Update the launcher reference images and hashes for the 12-hour clock.
 - [ ] Test X posts in the car.
 - [ ] TikTok likes and favourites through the Data Portability API, if Australian accounts qualify.
 - [ ] Repeat the live TikTok playback test once its rate limit clears.
