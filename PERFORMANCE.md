@@ -37,7 +37,7 @@ Six seconds of original silent, low-complexity motion per H.264 MP4. Samples are
 
 ## Throttled desktop comparison
 
-The launcher-preview branch is published separately at https://atom-preview.example.workers.dev/. It uses separate origin storage. The main site is unchanged. Four touch layouts passed the News navigation check at 1200×720, 960×540, 800×480 and 390×844 without page overflow. The first draft failed startup because the date element was absent. Fixed before sharing.
+Four touch layouts passed the News navigation check at 1200×720, 960×540, 800×480 and 390×844 without page overflow. The first draft failed startup because the date element was absent. Fixed before sharing.
 
 node stress.mjs runs a fresh Chrome profile, 1100×660, 6× CPU throttle and network shaping set to 150 ms, 2 Mbps down and 0.5 Mbps up. ORIGIN overrides the main address. Numbers represent browser settings, not calibrated Tesla emulation. A click to the next observed controls is measured at animation callbacks. This excludes panel latency. Heap samples follow forced garbage collection. No login or feed data in this run. An initial test raced the Home transition, so the harness now waits for the launcher.
 

@@ -1,4 +1,4 @@
-// Local-only handoff helper. Run from the project root and restart after editing.
+// Local preview server. Run from the project root and restart after editing.
 import {createServer} from 'node:http'
 import {readFileSync} from 'node:fs'
 import {execFileSync} from 'node:child_process'
