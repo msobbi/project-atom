@@ -10,8 +10,9 @@ Monochrome clock and compact dock. Expanded saved libraries and landscape single
 
 # Unreleased · after RC2 (local only, not deployed)
 
-No design change. index.html, atom.css, atom.js and mark.svg are untouched.
+One visible change, requested by the owner on 31 December 2026: the home clock is 12-hour with a small am/pm in the date's size and colour. index.html and mark.svg are untouched.
 
+- Clock: turns over on the minute and corrects itself as soon as the screen wakes. RC2 updated 60 seconds after load, so it could run up to a minute late.
 - X: public posts now show their real content. The viewer frames X's own embed document on X's origin, sandboxed. Open on X remains.
 - News: up to four feeds per request, a 25 second limit on stalled requests, and feeds that already arrived are kept when leaving the screen.
 - Players: flicking through a queue loads only the post you stop on. Offline notices are no longer overwritten.

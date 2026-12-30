@@ -32,7 +32,8 @@
 
 ## Needs an owner decision
 
-- [ ] Clock: atom.js ticks 60 seconds after load, not on the minute, so it can run up to a minute late and stays stale briefly after wake. Protected file.
+- [x] Clock: 12-hour with am/pm, on the minute, and correct on wake.
+- [ ] Approve new launcher reference images and hashes for the 12-hour clock. Until then design/check.mjs reports the four home screens, atom.js and atom.css as changed.
 - [ ] TikTok likes and favourites through the Data Portability API, if Australian accounts qualify. Needs an application and new controls.
 - [ ] Publish this build to the preview address for parked testing.
 - [ ] Repeat the live TikTok playback test once the rate limit clears.

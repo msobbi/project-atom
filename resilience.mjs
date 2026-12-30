@@ -24,17 +24,22 @@ const stories = (i, n = 16) =>
     source: i < 10 ? "The Guardian" : "BBC News",
   }));
 // feeds(ids, call) returns {id: items|null}, or a promise that never settles.
-async function atom(t, { store = {}, feeds, social = "<p>stub</p>" } = {}) {
+async function atom(
+  t,
+  { store = {}, feeds, social = "<p>stub</p>", at = "13:42:00" } = {},
+) {
   const context = await browser.newContext({
     viewport: { width: 1100, height: 660 },
     hasTouch: true,
+    locale: "en-AU",
+    timezoneId: "Australia/Sydney",
   });
   t.after(() => context.close());
   const page = await context.newPage(),
     log = { feeds: [], social: [], errors: [] };
   page.setDefaultTimeout(6000);
   page.on("pageerror", (e) => log.errors.push(e.message));
-  await page.clock.install({ time: new Date("2026-12-30T13:42:00+11:00") });
+  await page.clock.install({ time: new Date("2026-12-30T" + at + "+11:00") });
   await page.addInitScript((data) => {
     if (top !== window || sessionStorage.seeded) return;
     sessionStorage.seeded = 1;
@@ -315,4 +320,45 @@ test("the X panel keeps its RC2 colour behind a light-scheme post", async (t) =>
     return [...c.getImageData(1, 1, 1, 1).data].slice(0, 3);
   }, shot.toString("base64"));
   assert.deepEqual(pixel, [8, 14, 22]);
+});
+const face = (page) =>
+  page.evaluate(() =>
+    document.querySelector("#face time").textContent.replace(/\s/g, " "),
+  );
+for (const [at, shown] of [
+  ["00:05:00", "12:05 am"],
+  ["09:07:00", "9:07 am"],
+  ["12:30:00", "12:30 pm"],
+  ["13:42:00", "1:42 pm"],
+  ["23:59:00", "11:59 pm"],
+])
+  test("the home clock shows " + at + " as " + shown, async (t) => {
+    const { page } = await atom(t, { at });
+    assert.equal(await face(page), shown);
+  });
+test("the clock turns over on the minute, repeatedly", async (t) => {
+  const { page, go } = await atom(t, { at: "13:42:40" });
+  assert.equal(await face(page), "1:42 pm");
+  await page.clock.runFor(21000);
+  assert.equal(await face(page), "1:43 pm");
+  await page.clock.runFor(60000);
+  assert.equal(await face(page), "1:44 pm");
+  await go("settings");
+  await page.clock.runFor(60000);
+  assert.match(await page.innerText("header time"), /^1:45\spm$/);
+});
+test("the clock is right as soon as the screen wakes", async (t) => {
+  const { page } = await atom(t, { at: "13:42:10" });
+  const hide = (hidden) =>
+    page.evaluate((h) => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        get: () => h,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  await hide(true);
+  await page.clock.runFor(305000);
+  await hide(false);
+  assert.equal(await face(page), "1:47 pm");
 });

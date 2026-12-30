@@ -85,11 +85,14 @@ function clock() {
     minute: "2-digit",
   });
   if ($("#face")) {
-    $("#face time").textContent = d.toLocaleTimeString("en-GB", {
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
+    const h = d.getHours();
+    $("#face time").innerHTML =
+      (h % 12 || 12) +
+      ":" +
+      ("0" + d.getMinutes()).slice(-2) +
+      "<small> " +
+      (h < 12 ? "am" : "pm") +
+      "</small>";
     $("#date").textContent = d.toLocaleDateString("en-AU", {
       weekday: "long",
       day: "numeric",
@@ -97,10 +100,14 @@ function clock() {
     });
   }
 }
-clock();
-setInterval(() => {
+function tick() {
   if (!document.hidden) clock();
-}, 60000);
+  setTimeout(tick, 60000 - (Date.now() % 60000));
+}
+tick();
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) clock();
+});
 function render() {
   cleanup();
   cleanup = () => {};

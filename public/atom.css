@@ -249,6 +249,13 @@ body.home {
   margin: 0 0.055em 0 0;
   color: #fafafa;
 }
+#face small {
+  color: #bbb;
+  font-size: clamp(17px, 1.8vw, 28px);
+  font-weight: 400;
+  line-height: 1;
+  margin-left: 0.3em;
+}
 #date {
   color: #bbb;
   font-size: clamp(17px, 1.8vw, 28px);
