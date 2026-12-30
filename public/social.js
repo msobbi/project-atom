@@ -54,6 +54,8 @@ export function open() {
     index = 0,
     queue = [],
     timer,
+    starter,
+    shown = -1000,
     frame,
     startY,
     playing = false,
@@ -178,6 +180,7 @@ export function open() {
   }
   function clear() {
     clearTimeout(timer);
+    clearTimeout(starter);
     if (frame) {
       frame.onload = null;
       frame.remove();
@@ -194,6 +197,19 @@ export function open() {
     if (frame && $("#loading").textContent !== s) $("#loading").textContent = s;
   }
   function message(e) {
+    if (
+      x &&
+      frame &&
+      e.source === frame.contentWindow &&
+      e.origin === "https://platform.twitter.com"
+    ) {
+      const event = e.data && e.data["twttr.embed"];
+      if (event && event.method === "twttr.private.no_results") {
+        clearTimeout(timer);
+        status("This post is unavailable.");
+      }
+      return;
+    }
     if (
       !tt ||
       !frame ||
@@ -273,25 +289,40 @@ export function open() {
     frame.title = title + " public post";
     frame.allow = "fullscreen";
     frame.referrerPolicy = "no-referrer";
-    frame.src = o.player;
-    frame.onload = () => {
-      if (frame) {
-        clearTimeout(timer);
-        if ($("#loading").textContent === "Loading…")
-          status(
-            tt
-              ? "Tap the video to start."
-              : "Use Open if the post is unavailable.",
-          );
-      }
-    };
+    // Safe with allow-same-origin only because X is a different origin.
+    if (x)
+      frame.sandbox =
+        "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox";
     $(".screen").append(frame);
-    timer = setTimeout(
-      () =>
-        status("Taking longer than expected. Retry or open on " + title + "."),
-      20000,
-    );
+    // Flicking through posts must not start a full player for each one passed.
+    const now = performance.now(),
+      wait = now - shown < 600 ? 350 : 0;
+    shown = now;
+    function start() {
+      frame.src = o.player;
+      frame.onload = () => {
+        if (frame) {
+          clearTimeout(timer);
+          if ($("#loading").textContent === "Loading…")
+            status(
+              tt
+                ? "Tap the video to start."
+                : "Use Open if the post is unavailable.",
+            );
+        }
+      };
+    }
+    if (wait) starter = setTimeout(start, wait);
+    else start();
     if (!navigator.onLine) status("Offline. Retry after reconnecting.");
+    else
+      timer = setTimeout(
+        () =>
+          status(
+            "Taking longer than expected. Retry or open on " + title + ".",
+          ),
+        20000,
+      );
   }
   main.onclick = (e) => {
     let a = e.target.dataset.act || "";

@@ -2,14 +2,28 @@
 export function item(app, raw) {
   let value = raw.trim(),
     path = value;
+  // Links typed in the car often omit the scheme. The host is still checked.
+  if (/^[\w-]+(\.[\w-]+)*\.com\//i.test(value)) value = "https://" + value;
   if (/^https:/i.test(value)) {
     try {
       const u = new URL(value);
       const hosts = {
-        tiktok: ["www.tiktok.com", "tiktok.com"],
-        x: ["x.com", "www.x.com", "twitter.com", "www.twitter.com"],
+        tiktok: ["www.tiktok.com", "tiktok.com", "m.tiktok.com"],
+        x: [
+          "x.com",
+          "www.x.com",
+          "mobile.x.com",
+          "twitter.com",
+          "www.twitter.com",
+          "mobile.twitter.com",
+        ],
         instagram: ["www.instagram.com", "instagram.com"],
-        reddit: ["www.reddit.com", "reddit.com", "old.reddit.com"],
+        reddit: [
+          "www.reddit.com",
+          "reddit.com",
+          "old.reddit.com",
+          "new.reddit.com",
+        ],
       };
       if (u.username || u.password || !hosts[app].includes(u.host)) return;
       path = u.pathname.replace(/^\//, "").replace(/\/$/, "");
@@ -19,7 +33,7 @@ export function item(app, raw) {
   }
   let match;
   if (app === "tiktok") {
-    match = path.match(/^(?:@([\w.]{1,30})\/video\/)?(\d{10,22})$/);
+    match = path.match(/^(?:@([\w.]{1,30})\/(?:video|photo)\/)?(\d{10,22})$/);
     if (match)
       return {
         id: match[2],
@@ -30,27 +44,36 @@ export function item(app, raw) {
       };
   }
   if (app === "x") {
+    path = path.replace(/(\/status\/\d+)\/(?:photo|video)\/\d$/, "$1");
     match = path.match(/^(?:(\w{1,15}|i\/web)\/status\/)?(\d{1,22})$/);
     if (match)
       return {
         id: match[2],
         label: match[1] ? "@" + match[1] : match[2],
         path: match[1] ? path : "i/status/" + match[2],
+        // The document X's own widget creates. Its separate origin keeps X
+        // scripts away from Atom storage.
         player:
-          "/post?id=" +
-          match[2] +
-          (match[1] ? "&author=" + encodeURIComponent(match[1]) : ""),
+          "https://platform.twitter.com/embed/Tweet.html?dnt=true&theme=dark&id=" +
+          match[2],
       };
   }
   if (app === "reddit") {
     match = path.match(
-      /^\/?r\/(\w{2,21})\/comments\/([a-z0-9]{3,12})(?:\/([\w-]{1,200}))?$/i,
+      /^\/?(r\/\w{2,21}\/comments\/([a-z0-9]{3,12}))(?:\/([\w-]{1,200})(?:\/([a-z0-9]{3,12}))?|\/(?:[\w-]|%[0-9a-f]{2}){1,600})?$/i,
     );
     if (match)
       return {
-        id: match[2],
+        id: match[2] + (match[4] ? "/" + match[4] : ""),
         label: (match[3] || match[2]).replace(/_/g, " "),
-        path: path.replace(/^\//, "") + "/",
+        path: [match[1], match[3], match[4]].filter(Boolean).join("/") + "/",
+      };
+    match = path.match(/^\/?(?:u|user)\/([\w-]{3,20})$/i);
+    if (match)
+      return {
+        id: "u/" + match[1].toLowerCase(),
+        label: "u/" + match[1],
+        path: "user/" + match[1] + "/",
       };
     match = path.match(/^(?:\/?r\/)?(\w{2,21})$/);
     if (match)
@@ -63,14 +86,16 @@ export function item(app, raw) {
     return;
   }
   if (app === "instagram") {
-    match = path.match(/^(p|reel)\/([\w-]{5,30})$/);
-    if (match)
+    match = path.match(/^(?:[\w.]{1,30}\/)?(p|reel)s?\/([\w-]{5,30})$/);
+    if (match) {
+      path = match[1] + "/" + match[2];
       return {
         id: match[2],
         label: (match[1] === "p" ? "Post " : "Reel ") + match[2],
         path: path + "/",
         player: "https://www.instagram.com/" + path + "/embed/",
       };
+    }
   }
   let handle = path.replace(/^@/, "");
   if (

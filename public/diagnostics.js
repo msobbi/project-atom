@@ -182,6 +182,8 @@ export function open() {
         round(Math.max(...times.slice(1).map((t, i) => t - times[i]))) +
         " ms",
     );
+    // A dead connection must not leave the page waiting indefinitely.
+    let limit = setTimeout(() => controller.abort(), 60000);
     try {
       let rtts = [];
       for (let n of [0, 0, 0, 524288]) {
@@ -201,6 +203,8 @@ export function open() {
     } catch (e) {
       log("Network", "failed or interrupted");
     }
+    clearTimeout(limit);
+    if (live && controller.signal.aborted) controller = new AbortController();
     running = false;
     if (live)
       status.textContent =

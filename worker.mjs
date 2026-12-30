@@ -1,4 +1,5 @@
-const files = /*PACK*/ {};
+const files = /*PACK*/ {},
+  build = /*BUILD*/ "";
 const guardian = [
   "environment/electric-cars",
   "technology/apple",
@@ -63,8 +64,40 @@ export function parse(xml, i) {
         /^https:\/\/www\.(theguardian\.com|bbc\.(co\.uk|com))\//.test(a.url),
     );
 }
+async function load(i, small) {
+  const options = () => ({
+    headers: {
+      Accept: "application/rss+xml, application/xml, text/xml, */*;q=0.5",
+      "User-Agent":
+        "AtomReader/1.0 (+https://github.com/msobbi/project-atom)",
+    },
+    redirect: "manual",
+    cf: {
+      cacheEverything: true,
+      cacheTtlByStatus: { "200-299": 900, "400-599": 0 },
+    },
+    signal: AbortSignal.timeout(9000),
+  });
+  let r = await fetch(feeds[i], options());
+  if (r.status === 302 || r.status === 301) {
+    let dest = new URL(r.headers.get("Location"), feeds[i]);
+    if (
+      dest.origin !== new URL(feeds[i]).origin ||
+      !dest.pathname.endsWith("/rss")
+    )
+      throw Error();
+    r = await fetch(dest.href, options());
+  }
+  if (!r.ok || Number(r.headers.get("content-length")) > 1000000)
+    throw Error("upstream " + r.status);
+  let xml = await r.text();
+  if (xml.length > 1000000) throw Error("upstream " + r.status);
+  let items = parse(xml, i);
+  if (!items.length) throw Error("empty " + r.status + " " + xml.length);
+  return small ? items.slice(0, 5) : items;
+}
 const csp =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'self' https://www.tiktok.com https://www.instagram.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'self' https://www.tiktok.com https://www.instagram.com https://platform.twitter.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 export default {
   async fetch(req, env) {
     const u = new URL(req.url),
@@ -76,6 +109,7 @@ export default {
       status = 200,
       policy = csp,
       cache = "no-store",
+      tag,
     ) {
       return new Response(body, {
         status,
@@ -87,6 +121,7 @@ export default {
           "x-content-type-options": "nosniff",
           "permissions-policy": "camera=(), microphone=(), geolocation=()",
           "strict-transport-security": "max-age=31536000",
+          ...(tag && { etag: tag }),
         },
       });
     }
@@ -105,54 +140,31 @@ export default {
       if (!Number.isInteger(i) || !feeds[i])
         return send("Unknown", "text/plain", 400);
       try {
-        let r = await fetch(feeds[i], {
-          headers: {
-            Accept: "application/rss+xml, application/xml, text/xml, */*;q=0.5",
-            "User-Agent":
-              "AtomReader/1.0 (+https://github.com/msobbi/project-atom)",
-          },
-          redirect: "manual",
-          cf: {
-            cacheEverything: true,
-            cacheTtlByStatus: { "200-299": 900, "400-599": 0 },
-          },
-          signal: AbortSignal.timeout(9000),
-        });
-        if (r.status === 302 || r.status === 301) {
-          let dest = new URL(r.headers.get("Location"), feeds[i]);
-          if (
-            dest.origin !== new URL(feeds[i]).origin ||
-            !dest.pathname.endsWith("/rss")
-          )
-            throw Error();
-          r = await fetch(dest.href, {
-            headers: {
-              Accept:
-                "application/rss+xml, application/xml, text/xml, */*;q=0.5",
-              "User-Agent":
-                "AtomReader/1.0 (+https://github.com/msobbi/project-atom)",
-            },
-            redirect: "manual",
-            cf: {
-              cacheEverything: true,
-              cacheTtlByStatus: { "200-299": 900, "400-599": 0 },
-            },
-            signal: AbortSignal.timeout(9000),
-          });
-        }
-        if (!r.ok || Number(r.headers.get("content-length")) > 1000000)
-          throw Error("upstream " + r.status);
-        let xml = await r.text();
-        if (xml.length > 1000000) throw Error("upstream " + r.status);
-        let items = parse(xml, i);
-        if (!items.length) throw Error("empty " + r.status + " " + xml.length);
         return send(
-          JSON.stringify(params.has("small") ? items.slice(0, 5) : items),
+          JSON.stringify(await load(i, params.has("small"))),
           "application/json",
         );
       } catch (e) {
         return send("Feed unavailable", "text/plain", 502);
       }
+    }
+    if (p === "/feeds") {
+      if (!env.NEWS_KEY || req.headers.get("X-Atom-Key") !== env.NEWS_KEY)
+        return send("Private", "text/plain", 403);
+      const ids = (params.get("i") || "").split(",");
+      if (
+        ids.length > 4 ||
+        new Set(ids).size !== ids.length ||
+        !ids.every((i) => /^\d{1,2}$/.test(i) && feeds[i])
+      )
+        return send("Unknown", "text/plain", 400);
+      const items = await Promise.all(
+        ids.map((i) => load(+i, params.has("small")).catch(() => null)),
+      );
+      return send(
+        JSON.stringify(Object.fromEntries(ids.map((i, n) => [i, items[n]]))),
+        "application/json",
+      );
     }
     if (p === "/post" && /^\d{1,22}$/.test(params.get("id"))) {
       const author = params.get("author") || "i";
@@ -172,19 +184,23 @@ export default {
     if (p === "/diagnostics")
       return Response.redirect(u.origin + "/#diagnostics", 302);
     let path = p === "/" ? "/index.html" : p;
-    if (Object.hasOwn(files, path))
+    if (Object.hasOwn(files, path)) {
+      const tag = build && '"' + build + '"',
+        same = tag && (req.headers.get("If-None-Match") || "").includes(tag);
       return send(
-        files[path],
+        same ? null : files[path],
         {
           js: "text/javascript",
           css: "text/css",
           html: "text/html",
           svg: "image/svg+xml",
         }[path.split(".").pop()],
-        200,
+        same ? 304 : 200,
         csp,
         path === "/index.html" ? "no-cache" : "private, max-age=300",
+        tag,
       );
+    }
     return send("Missing", "text/plain", 404);
   },
 };

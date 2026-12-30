@@ -12,6 +12,7 @@ export function open() {
     rows = [],
     live = true,
     busy = false,
+    fresh = false,
     ctrl = new AbortController();
   let fav = get("topics", topics),
     pub = get("sources", sources);
@@ -137,26 +138,39 @@ export function open() {
     const total = pending.length;
     async function next() {
       while (live && pending.length && !bad && navigator.onLine) {
-        let i = pending.shift();
+        // Four feeds per trip. Mobile latency costs more than the text itself.
+        let group = pending.splice(0, 4),
+          one = new AbortController(),
+          stop = () => one.abort(),
+          timer = setTimeout(stop, 25000),
+          first = !done;
+        ctrl.signal.addEventListener("abort", stop);
         info.textContent = "Updating feeds… " + done + " / " + total;
         try {
           let r = await fetch(
-            "/feed?i=" + i + (mode === "Data Saver" ? "&small=1" : ""),
-            { headers: { "X-Atom-Key": get("key", "") }, signal: ctrl.signal },
+            "/feeds?i=" + group + (mode === "Data Saver" ? "&small=1" : ""),
+            { headers: { "X-Atom-Key": get("key", "") }, signal: one.signal },
           );
           if (r.status === 403) {
             bad = true;
             break;
           }
           if (!r.ok) throw Error();
-          let items = await r.json();
+          let result = await r.json();
           if (!live) return;
-          cache[i] = { time: Date.now(), items };
-          if (!done) draw();
+          for (let i of group)
+            if (result[i]) {
+              cache[i] = { time: Date.now(), items: result[i] };
+              fresh = true;
+            } else failed++;
+          if (first) draw();
         } catch (e) {
-          failed++;
+          failed += group.length;
+        } finally {
+          clearTimeout(timer);
+          ctrl.signal.removeEventListener("abort", stop);
         }
-        done++;
+        done += group.length;
       }
     }
     await Promise.all([next(), next()]);
@@ -177,6 +191,7 @@ export function open() {
             : "Showing cached headlines • " + ids.length + " selected feeds";
     if (done > failed) {
       save("cache", cache);
+      fresh = false;
       draw();
     }
   }
@@ -242,5 +257,6 @@ export function open() {
     live = false;
     clearTimeout(searchTimer);
     ctrl.abort();
+    if (fresh) save("cache", cache);
   };
 }

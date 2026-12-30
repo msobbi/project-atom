@@ -28,14 +28,18 @@ const html = fs
       fs.readFileSync("public/mark.svg").toString("base64"),
   );
 if (!html.includes(js) || !html.includes(css)) throw Error("Missing shell");
+const packed = fs
+  .readFileSync("worker.mjs", "utf8")
+  .replace(
+    "script-src 'self'",
+    "script-src 'sha256-" + hash + "'; img-src 'self' data:",
+  )
+  .replace(/\/\*PACK\*\/\s*\{\}/, () =>
+    JSON.stringify({ "/index.html": html }),
+  );
+// Identifies page and headers together, so any change invalidates the copy.
+const build = createHash("sha256").update(packed).digest("base64url");
+if (!packed.includes('/*BUILD*/ ""')) throw Error("Missing build tag");
 process.stdout.write(
-  fs
-    .readFileSync("worker.mjs", "utf8")
-    .replace(
-      "script-src 'self'",
-      "script-src 'sha256-" + hash + "'; img-src 'self' data:",
-    )
-    .replace(/\/\*PACK\*\/\s*\{\}/, () =>
-      JSON.stringify({ "/index.html": html }),
-    ),
+  packed.replace('/*BUILD*/ ""', () => JSON.stringify(build.slice(0, 22))),
 );

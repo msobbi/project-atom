@@ -92,7 +92,7 @@ try {
   await act("close");
   await go("x");
   await add("@TwitterDev");
-  await add("https://x.com/TwitterDev/status/560070183650213889");
+  await add("https://x.com/jack/status/20");
   await act("play0");
   await p.waitForTimeout(4500);
   console.log(

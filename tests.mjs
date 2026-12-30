@@ -111,3 +111,144 @@ test("isolate X widgets and reject injected IDs", async () => {
     /sandbox allow-scripts/,
   );
 });
+test("accept the link forms each service actually shares", () => {
+  const forms = [
+    [
+      "instagram",
+      "https://www.instagram.com/someone/reel/Abcdefg-1/?igsh=x",
+      "reel/Abcdefg-1/",
+    ],
+    [
+      "instagram",
+      "https://www.instagram.com/someone/p/Abcdefg-1/",
+      "p/Abcdefg-1/",
+    ],
+    [
+      "instagram",
+      "https://www.instagram.com/reels/Abcdefg-1/",
+      "reel/Abcdefg-1/",
+    ],
+    ["x", "https://x.com/who/status/123456/photo/1", "who/status/123456"],
+    [
+      "x",
+      "https://mobile.twitter.com/who/status/123456?s=20",
+      "who/status/123456",
+    ],
+    ["x", "x.com/who/status/123456", "who/status/123456"],
+    [
+      "tiktok",
+      "https://www.tiktok.com/@a.b/photo/6718335390845095173",
+      "@a.b/photo/6718335390845095173",
+    ],
+    ["tiktok", "www.tiktok.com/@a.b", "@a.b"],
+    ["reddit", "https://new.reddit.com/r/technology/", "r/technology/"],
+    ["reddit", "reddit.com/r/technology", "r/technology/"],
+    [
+      "reddit",
+      "https://www.reddit.com/r/technology/comments/abcd/topic/xyz123/",
+      "r/technology/comments/abcd/topic/xyz123/",
+    ],
+    [
+      "reddit",
+      "https://www.reddit.com/r/technology/comments/abcd/caf%C3%A9/",
+      "r/technology/comments/abcd/",
+    ],
+    // An unusable title is dropped, never carried into the saved link.
+    [
+      "reddit",
+      "https://www.reddit.com/r/technology/comments/abcd/<img>/",
+      "r/technology/comments/abcd/",
+    ],
+    ["reddit", "u/some-one", "user/some-one/"],
+    ["reddit", "https://www.reddit.com/user/some-one/", "user/some-one/"],
+  ];
+  for (const [app, raw, path] of forms) {
+    const found = item(app, raw);
+    assert.equal(found?.path, path, raw);
+    // Saved entries are stored as full URLs and parsed again on every visit.
+    const base = "https://" + (app === "x" ? "" : "www.") + app + ".com/";
+    assert.deepEqual(item(app, base + found.path), found, "round trip " + raw);
+  }
+  for (const [app, bad] of [
+    ["x", "x.com.evil.com/who/status/123456"],
+    ["x", "https://evil.com/x.com/who/status/123456"],
+    ["instagram", "https://www.instagram.com/a/b/reel/Abcdefg-1/"],
+    ["tiktok", "https://vm.tiktok.com/ZMabcdefg/"],
+  ])
+    assert.equal(item(app, bad), undefined, bad);
+});
+const pack = async () =>
+  (
+    await import(
+      "data:text/javascript;base64," +
+        execFileSync(process.execPath, ["pack.mjs"]).toString("base64")
+    )
+  ).default;
+test("X posts use an isolated frame that cannot share Atom's origin", async () => {
+  const post = item("x", "https://x.com/who/status/123456");
+  assert.equal(new URL(post.player).origin, "https://platform.twitter.com");
+  const r = await (await pack()).fetch(new Request("https://localhost/"), {});
+  assert.match(
+    r.headers.get("content-security-policy"),
+    /frame-src [^;]*https:\/\/platform\.twitter\.com/,
+  );
+  assert.doesNotMatch(
+    (await request("/post?id=1")).headers.get("content-security-policy"),
+    /allow-same-origin/,
+  );
+});
+test("an unchanged launcher revalidates without sending the page again", async () => {
+  const worker = await pack();
+  const get = (tag) =>
+    worker.fetch(
+      new Request("https://localhost/", {
+        headers: tag ? { "If-None-Match": tag } : {},
+      }),
+      {},
+    );
+  const first = await get();
+  const tag = first.headers.get("etag");
+  assert.match(tag, /^"[\w-]{16,}"$/);
+  // Cloudflare weakens the tag when it compresses the response.
+  for (const sent of [tag, "W/" + tag]) {
+    const again = await get(sent);
+    assert.equal(again.status, 304);
+    assert.equal((await again.arrayBuffer()).byteLength, 0);
+    assert.equal(
+      again.headers.get("content-security-policy"),
+      first.headers.get("content-security-policy"),
+    );
+  }
+  assert.equal((await get('"stale-build-000000"')).status, 200);
+});
+test("grouped feeds stay private, bounded and isolate one failure", async (t) => {
+  const key = { headers: { "X-Atom-Key": "test" } },
+    env = { NEWS_KEY: "test" };
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    calls++;
+    if (url.includes("apple")) throw Error("down");
+    return new Response(
+      "<item><title>T</title><pubDate>Wed, 30 Dec 2026 02:28:07 GMT</pubDate><link>https://www.theguardian.com/a</link></item>",
+    );
+  });
+  assert.equal((await request("/feeds?i=0")).status, 403);
+  for (const bad of [
+    "",
+    "99",
+    "0,0",
+    "0,1,2,3,4",
+    "a",
+    "0,",
+    "-1",
+    "1.5",
+    "1e0",
+  ])
+    assert.equal((await request("/feeds?i=" + bad, key, env)).status, 400, bad);
+  assert.equal(calls, 0);
+  const body = await (await request("/feeds?i=0,1,2", key, env)).json();
+  assert.equal(calls, 3);
+  assert.equal(body[0].length, 1);
+  assert.equal(body[1], null);
+  assert.equal(body[2][0].title, "T");
+});
