@@ -18,7 +18,7 @@ The home screen has one visible change: the clock is 12-hour with a small am/pm 
 - TikTok in Safari: fixed "Watch this video on TikTok" and failed playback. WebKit ignores a frame's referrer policy when an empty frame is added first and pointed at TikTok afterwards. The player now joins the page with its address already set.
 - TikTok is a feed you swipe. Up brings a random video from your creators, down goes back, a tap pauses. No creator twice in a row and no repeats until everything has been shown. Finished and unavailable videos move on by themselves. The Next and Previous buttons are gone.
 - TikTok: the next video waits muted and paused behind the current one, so a swipe starts it in under 0.1 s on a desktop, also at 6x CPU slowdown. Balanced mode only. Performance and Data Saver load one player at a time.
-- TikTok: sound stays on from one video to the next. If the browser refuses it the video carries on muted instead of stopping.
+- TikTok: opens with sound on and keeps it from one video to the next. Safari only allows sound after a touch on the video, so there the status says to tap for sound.
 - TikTok: 14 food, mukbang and tech creators to start with. The library lists creators, and removing one removes it from the feed.
 - Instagram and X reopen where they were left.
 - Library: paste several accounts or links at once, separated by spaces or commas.

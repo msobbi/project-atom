@@ -48,3 +48,4 @@ The viewer now frames platform.twitter.com/embed/Tweet.html, the document that X
 - Reddit: no official way to show a whole community on another site was found. Only single posts can be embedded.
 - TikTok player behaviour, measured 31 December 2026. The index parameter only reaches the first 15 videos of a playlist. Loaded without autoplay the player never reports ready and ignores play, so a waiting player has to start muted and be paused. Resuming it mutes it again a moment later. In WebKit, sound turned on without a touch behind it pauses the video, while real taps and swipes are accepted.
 - The feed holds about 300 videos: recent ones chosen by hand and the first 15 of selected playlists. public/feed.js lists them.
+- WebKit sound test: evaluateJavaScript counts as a user gesture and hid the silent start. Use the gesture-free variant and measure real audio output. TikTok reporting that it is unmuted is not proof of sound.

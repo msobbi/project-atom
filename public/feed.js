@@ -82,7 +82,7 @@ const source = (p, auto) =>
   (p.index === undefined
     ? ""
     : "&listType=playlist&list=" + p.id + "&index=" + p.index);
-let sound = false; // Kept while Atom stays open, so each video is not muted again.
+let sound = true; // What the driver wants. Kept from one video to the next.
 export function feed(library) {
   let now,
     ahead,
@@ -166,6 +166,13 @@ export function feed(library) {
         send("unMute");
       }, 150);
   }
+  // Sent straight from a tap, which is what Safari insists on.
+  function unmute() {
+    sound = true;
+    now.loud = performance.now();
+    now.quiet = false;
+    send("unMute");
+  }
   function make(pick, auto) {
     const frame = document.createElement("iframe");
     frame.title = "TikTok public video";
@@ -215,10 +222,7 @@ export function feed(library) {
       if (now.ready) {
         send("play");
         // Asked during the swipe itself, so the browser sees the touch behind it.
-        if (sound) {
-          now.loud = performance.now();
-          send("unMute");
-        }
+        if (sound) unmute();
       }
     } else {
       // Sound and motion only ever follow a tap inside Atom.
@@ -341,7 +345,10 @@ export function feed(library) {
         {
           "-1": "Tap to play",
           0: "Finished",
-          1: now.quiet ? "Playing without sound · tap Unmute" : "Playing",
+          1:
+            now.quiet || (sound && muted && now.asked > 3)
+              ? "Playing without sound · tap for sound"
+              : "Playing",
           2: "Paused",
           3: "Buffering…",
         }[value] || "Ready",
@@ -351,6 +358,7 @@ export function feed(library) {
       muted = !!value;
       $("#mute").hidden = false;
       $("#mute").textContent = muted ? "Unmute" : "Mute";
+      if (!muted && playing && !now.quiet) status("Playing");
       louder();
     }
     if (type === "onPlayerError") {
@@ -400,8 +408,11 @@ export function feed(library) {
         fast = Math.abs(y) / (performance.now() - drag.time + 1) > 0.5;
       drag = null;
       now.frame.style.transform = "";
-      if (Math.abs(y) < 12) toggle();
-      else if (Math.abs(y) > 60 || (fast && Math.abs(y) > 25))
+      if (Math.abs(y) < 12) {
+        // Sound was wanted but refused. This tap is what allows it.
+        if (playing && muted && sound && (now.quiet || now.asked > 3)) unmute();
+        else toggle();
+      } else if (Math.abs(y) > 60 || (fast && Math.abs(y) > 25))
         move(y < 0 ? 1 : -1);
     },
     pointercancel() {
@@ -455,10 +466,10 @@ export function feed(library) {
       if (a === "retry" && now) show(now.pick);
       if (a === "toggle") toggle();
       if (a === "mute") {
-        sound = muted;
-        now.loud = muted ? performance.now() : 0;
-        now.quiet = false;
-        send(muted ? "unMute" : "mute");
+        if (muted) return unmute();
+        sound = false;
+        now.loud = 0;
+        send("mute");
       }
     },
     active: () => !!now,

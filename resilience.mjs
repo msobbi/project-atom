@@ -367,6 +367,43 @@ test("tapping the video pauses and resumes it", async (t) => {
   await page.click("#cover");
   await playingNow(page);
 });
+test("TikTok opens with sound on", async (t) => {
+  const { page } = await atom(t, { social: player });
+  await page.click(".apps a:nth-child(1)");
+  await playingNow(page);
+  for (let i = 0; i < 4; i++) {
+    await page.clock.runFor(200);
+    await page.waitForTimeout(30);
+  }
+  assert.equal(await page.innerText("#mute"), "Mute");
+});
+test("tapping a video that was refused sound turns it on", async (t) => {
+  // The first request is refused, as in Safari. The one behind a tap is not.
+  const { page } = await atom(t, {
+    social: player.replace(
+      'p("onMute", refuse);',
+      'p("onMute", false); if (!window.asked) { window.asked = 1; p("onStateChange", (state = 2)); }',
+    ),
+  });
+  await page.click(".apps a:nth-child(1)");
+  await playingNow(page);
+  for (let i = 0; i < 4; i++) {
+    await page.clock.runFor(200);
+    await page.waitForTimeout(30);
+  }
+  assert.match(await page.innerText("#loading"), /tap for sound/);
+  await page.click("#cover");
+  await page.waitForFunction(
+    () => document.querySelector("#mute")?.textContent === "Mute",
+  );
+  assert.equal(await page.innerText("#loading"), "Playing");
+  assert.equal(await page.innerText("#toggle"), "Pause");
+  // With sound on, a tap pauses as usual.
+  await page.click("#cover");
+  await page.waitForFunction(
+    () => document.querySelector("#loading")?.textContent === "Paused",
+  );
+});
 test("a browser that refuses sound keeps playing, muted", async (t) => {
   // Safari pauses the video when a script turns its sound on.
   const { page, act } = await atom(t, {
