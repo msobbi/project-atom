@@ -1,0 +1,15 @@
+{
+  "name": "project-atom",
+  "version": "1.0.0-rc.1",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests.mjs",
+    "browser": "node browser.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1",
+    "prettier": "3.10.3"
+  }
+}

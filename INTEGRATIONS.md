@@ -1,0 +1,21 @@
+# Feasibility and access review
+
+|Service|Native in this build|Platform only or blocked|Approval, cost and trust boundary|
+|---|---|---|---|
+|TikTok|Local queue of explicit video IDs, single official player, previous/next|Actual For You, Following, search, profiles, likes, comments, favourites and account state belong on TikTok|No keys for [Player](https://developers.tiktok.com/docs/en/embed-player). [Login Kit](https://developers.tiktok.com/products/login-kit) grants scoped consent. [Display](https://developers.tiktok.com/docs/en/display-api-overview) lists a consenting creator’s public uploads. Neither grants a live recommendation feed.|
+|Instagram|Local creator and public post library, on-demand Instagram embed attempt|Personal feed, stories, Reels, saved items and interactions on Instagram|[Meta API](https://www.postman.com/meta/instagram/documentation/6yqw8pt/instagram-api) targets professional accounts. Reviewed permissions for third parties. Public embeds depend on author settings and oEmbed access, no private feed.|
+|X|Official search, local account library and public post widget attempt|Home tabs, trends, replies, bookmarks and media on X|[Pay per use](https://docs.x.com/x-api/getting-started/pricing), standard post reads listed at US$0.005 each. Developer project and user OAuth for reverse chronological timeline, distinct from algorithmic For You. Check [endpoint limits](https://docs.x.com/fundamentals/rate-limits) and remaining/reset headers before any integration.|
+|Reddit|Local community and thread bookmarks, community-scoped search, New, Top and classic website links|Home, subscriptions, popular, threads, votes, saved, profiles and media on Reddit|Obtain [explicit client approval](https://support.reddithelp.com/hc/en-us/articles/14945211791892-Developer-Platform-Accessing-Reddit-Data), app ID and registered redirect, OAuth and identifying user agent. [Eligible free access](https://support.reddithelp.com/hc/en-us/articles/16160319875092-Reddit-Data-API-Wiki) generally 100 queries/minute per OAuth client averaged over ten minutes. Terms and fees depend on approval.|
+|News|Chronological RSS reader, local selection, read history and bookmarks|Article body and subscriptions on publisher sites|Private noncommercial reading only. [Guardian RSS](https://www.theguardian.com/help/feeds). No paid API.|
+
+## TikTok investigation
+
+[For You](https://support.tiktok.com/en/getting-started/for-you/test-for-you) relies on TikTok's own session and recommendation system. Research tools concern qualifying research on public data. Data exports are historical, posting APIs write media, and creator embeds and native playlists have a chosen source. None documents a personalised stream. No supported lightweight web endpoint found. Mobile layout is site-selected and a Lite app cannot run as an MCU web document. [ProxiTok](https://github.com/pablouser1/ProxiTok) is an AGPL-3.0 alternative PHP frontend, provides no supported grant to this private feed and would add hosting and upstream dependencies. No code reused.
+
+A top-level handoff retains the best chance of first-party login, gestures, sound and personalisation. The site may challenge or reject embedded browsers. Same-origin isolation prevents trimming its DOM, changing quality, observing login or measuring its frames. Player controls and availability vary by region and post. Atom never proxies media or assumes adaptive bitrate control.
+
+## RC2 playback
+
+[Official TikTok player messages](https://developers.tiktok.com/docs/en/embed-player) are accepted only from the active frame and the exact TikTok origin. A frame load event alone cannot establish that media is playable. Use the video's own controls. Previous and Next replace the single frame. Closing, hiding or leaving removes it. External links navigate the current tab. Full public URLs are normalised locally without resolving short links, retaining query strings or transferring account data.
+
+Instagram public post display depends on the author's embed permissions and the service. X content uses a separate sandboxed widget document. Widget initialization and actual post display are different outcomes. Both views retain an Open link if rendering fails. Reddit discussions still require the official site. No unofficial API or proxy is used.
