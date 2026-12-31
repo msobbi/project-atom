@@ -13,6 +13,7 @@ import {
   mode,
 } from "./atom.js";
 import { item } from "./library.js";
+import * as list from "./list.js";
 import { feed, picks, creators } from "./feed.js";
 // First-run channels. Public playlists and creators, never presented as For You.
 const starters = {
@@ -32,7 +33,7 @@ function reddit() {
       // Without the reader, saved communities and links still open.
       stop = m
         ? m.open(
-            { $, main, get, save, mode, btn, page, link, esc, item },
+            { $, main, get, save, mode, btn, link, esc, item, ...list },
             library,
             starters.reddit,
           )

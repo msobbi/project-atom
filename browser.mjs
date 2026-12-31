@@ -29,7 +29,8 @@ try {
       ];
     });
   console.log("cold", await perf());
-  if (process.env.SCREENSHOT) await p.screenshot({ path: process.env.SCREENSHOT });
+  if (process.env.SCREENSHOT)
+    await p.screenshot({ path: process.env.SCREENSHOT });
   await p.goto(origin + "/#home");
   await p.reload();
   console.log("reload", await perf());
@@ -42,7 +43,9 @@ try {
   for (let i = 0; i < 6; i++)
     for (let n of ["tiktok", "instagram", "x", "reddit", "news"]) {
       await p.click('.apps a[href="#' + n + '"]');
-      await p.waitForSelector(n === "news" ? "#query" : "#add");
+      await p.waitForSelector(
+        { news: "#filters", reddit: "#tabs" }[n] || "#add",
+      );
       await p.click("#brand");
     }
   console.log("30 visits", await perf());
@@ -66,11 +69,13 @@ try {
         Object.keys(JSON.parse(localStorage.getItem("atom.cache"))),
       ),
     );
-    if (await p.locator("article").count()) {
-      await click("save:0");
+    if (await p.locator("#stories .line").count()) {
+      await click("open:0");
+      await click("save");
+      await click("back");
+      await click("wide");
       await click("filter:Saved");
-      assert.equal(await p.locator("article").count(), 1);
-      await click("read:0");
+      assert.equal(await p.locator("#stories .line.read").count(), 1);
     }
   }
   await p.click("footer a");

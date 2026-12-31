@@ -1,17 +1,22 @@
-import { $, main, get, save, mode, btn, page, link, esc } from "./atom.js";
+import { $, main, get, save, mode, btn, link, esc } from "./atom.js";
+import { gate, ago, bar, back, line, pager, story } from "./list.js";
 import { topics, sources } from "./sources.js";
 export function open() {
   let cache = get("cache", {}),
     saved = get("saved", []),
     read = get("read", []),
     filter = "Today",
-    wide = false,
+    saver = mode === "Data Saver",
+    // Data Saver waits to be asked, so Refresh stays in view.
+    wide = saver,
     again = false,
     q = "",
     limit = mode === "Balanced" ? 20 : mode === "Performance" ? 10 : 8,
     offset = 0,
     searchTimer,
     rows = [],
+    current,
+    top = 0,
     live = true,
     busy = false,
     fresh = false,
@@ -68,12 +73,18 @@ export function open() {
       ).values(),
     ).sort((a, b) => b.date - a.date);
   const has = (row) => saved.some((s) => s.url === row.url);
+  const row = (a, i) =>
+    line(
+      "open:" + i,
+      a.title,
+      a.source + " · " + ago(a.date),
+      read.includes(a.url),
+    );
   function front() {
-    const size = Math.ceil(limit / 4),
-      used = new Set();
+    const used = new Set();
     rows = [];
     return (
-      '<div class="panels" style="margin-top:14px">' +
+      '<div class="today">' +
       Object.entries(sections)
         .map(([name, feeds]) => {
           let found = collect(feeds).filter((a) => !used.has(a.url));
@@ -89,33 +100,18 @@ export function open() {
             Date.now() - a.date < 129600000 &&
             leads[name].test(a.title + " " + a.summary);
           found = found.filter(lead).concat(found.filter((a) => !lead(a)));
+          if (!found.length) return "";
           return (
-            '<section><div class="row"><h2 style="margin:0 auto 0 0">' +
-            esc(name) +
+            "<section><h2>" +
+            btn(name, "filter:" + name) +
             "</h2>" +
-            btn("More", "filter:" + name) +
-            "</div>" +
-            (found
-              .slice(0, size)
+            found
+              .slice(0, 3)
               .map((a) => {
                 used.add(a.url);
-                const i = rows.push(a) - 1;
-                return (
-                  '<div class="entry"><details><summary><span style="color:#f5f8ff">' +
-                  esc(a.title) +
-                  "</span><br><small>" +
-                  esc(a.source) +
-                  " · " +
-                  dates.format(a.date) +
-                  "</small></summary>" +
-                  esc(a.summary) +
-                  '<div class="row">' +
-                  btn(has(a) ? "Unsave" : "Save", "save:" + i) +
-                  (trusted.test(a.url) ? link("Original ↗", a.url) : "") +
-                  "</div></details></div>"
-                );
+                return row(a, rows.push(a) - 1);
               })
-              .join("") || "<p>No stories yet.</p>") +
+              .join("") +
             "</section>"
           );
         })
@@ -124,42 +120,45 @@ export function open() {
     );
   }
   main.innerHTML =
-    page("Atom News") +
-    '<div class="row"><input id="query" placeholder="Search cached headlines" aria-label="Search cached headlines">' +
+    '<div id="filters" class="bar"></div><div id="options" class="quiet" hidden><input id="query" placeholder="Search"><div id="topics"></div>' +
     btn("Refresh", "refresh") +
-    link("Manage sources", "#settings") +
-    '</div><div id="filters" class="row"></div><form id="access" class="row"><input type="password" required autocomplete="off" maxlength="50" placeholder="Private news access code"><button>Unlock news</button></form><small id="info" role="status"></small><div id="stories"></div>';
+    link("Sources", "#settings") +
+    "</div>" +
+    gate("News") +
+    '<div id="stories"></div>';
+  const offline = "Offline · Showing cached stories. Refresh when connected.";
   let access = $("#access"),
     info = $("#info");
   access.hidden = !!get("key", "");
-  access.style.display = access.hidden ? "none" : "flex";
   access.onsubmit = (e) => {
     e.preventDefault();
     save("key", access.elements[0].value.trim());
     access.elements[0].value = "";
     refresh(true);
   };
-  const dates = new Intl.DateTimeFormat("en-AU", {
-    day: "numeric",
-    month: "short",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  // Said aloud only when there is nothing to read yet, or something is wrong.
+  function say(text, ok) {
+    info.textContent = text;
+    info.className = ok ? "ok" : "";
+  }
   let lastFilter;
   function draw() {
     clearTimeout(searchTimer);
+    if (current) return;
     if (filter + wide !== lastFilter) {
       lastFilter = filter + wide;
-      const short = ["Today", ...Object.keys(extra), "Saved"],
-        rest = ["All", ...fav.filter((t) => !short.includes(t))];
-      $("#filters").innerHTML =
-        short
-          .concat(wide || rest.includes(filter) ? rest : [])
-          .map((t) => btn(t, "filter:" + t, t === filter))
-          .join("") +
-        (rest.includes(filter)
-          ? ""
-          : btn(wide ? "Fewer topics" : "More topics", "wide"));
+      const short = ["Today", ...Object.keys(extra).slice(1)],
+        rest = ["Saved", "All", ...fav.filter((t) => !short.includes(t))],
+        names = {};
+      for (const t of short.concat(short.includes(filter) ? [] : filter))
+        names[t] = "filter:" + t;
+      $("#filters").innerHTML = bar(names, filter);
+      $("#options").hidden = !wide;
+      // A hidden search must not keep filtering.
+      if (!wide) $("#query").value = q = "";
+      $("#topics").innerHTML = rest
+        .map((t) => btn(t, "filter:" + t, t === filter))
+        .join("");
     }
     if (filter === "Today" && !q) {
       offset = 0;
@@ -169,50 +168,33 @@ export function open() {
     rows = (filter === "Saved" ? saved : collect(need())).filter((a) =>
       a.title.toLowerCase().includes(q),
     );
-    offset = Math.min(
-      offset,
-      Math.max(0, Math.floor((rows.length - 1) / limit) * limit),
+    if (offset >= rows.length) offset = 0;
+    const end = Math.min(rows.length, offset + limit);
+    $("#stories").innerHTML = rows.length
+      ? rows
+          .slice(offset, end)
+          .map((a, i) => row(a, offset + i))
+          .join("") + pager(offset, end, rows.length)
+      : "<p>" +
+        (filter === "Saved" ? "Nothing saved yet." : "No stories.") +
+        "</p>";
+  }
+  function show(a) {
+    if (!current) top = scrollY;
+    current = a;
+    if (!read.includes(a.url))
+      save("read", (read = [a.url, ...read].slice(0, 500)));
+    lastFilter = 0;
+    $("#filters").innerHTML = back;
+    $("#options").hidden = true;
+    $("#stories").innerHTML = story(
+      a.title,
+      a.source + " · " + ago(a.date),
+      a.summary ? "<p>" + esc(a.summary) + "</p>" : "",
+      btn(has(a) ? "Saved ✓" : "Save", "save") +
+        (trusted.test(a.url) ? link("Full story ↗", a.url) : ""),
     );
-    $("#stories").innerHTML =
-      rows
-        .slice(offset, offset + limit)
-        .map(
-          (a, i) =>
-            '<article class="' +
-            (read.includes(a.url) ? "read" : "") +
-            '"><small>' +
-            esc(a.source) +
-            " · " +
-            dates.format(a.date) +
-            "</small><h2>" +
-            esc(a.title) +
-            "</h2>" +
-            (a.summary
-              ? "<details><summary>Summary</summary>" +
-                esc(a.summary) +
-                "</details>"
-              : "") +
-            '<div class="row">' +
-            btn(has(a) ? "Unsave" : "Save", "save:" + i) +
-            btn(
-              read.includes(a.url) ? "Mark unread" : "Mark read",
-              "read:" + i,
-            ) +
-            (trusted.test(a.url) ? link("Original ↗", a.url) : "") +
-            "</div></article>",
-        )
-        .join("") +
-      (rows.length
-        ? '<div class="row">' +
-          (offset ? btn("Previous", "prev") : "") +
-          (offset + 1) +
-          "–" +
-          Math.min(rows.length, offset + limit) +
-          " of " +
-          rows.length +
-          (rows.length > offset + limit ? btn("Next", "more") : "") +
-          "</div>"
-        : "<p>No matching headlines yet.</p>");
+    scrollTo(0, 0);
   }
   async function refresh(force) {
     if (busy || !get("key", "")) {
@@ -220,11 +202,7 @@ export function open() {
       else if (force) access.elements[0].focus();
       return;
     }
-    if (!navigator.onLine) {
-      info.textContent =
-        "Offline · Showing cached stories. Refresh when connected.";
-      return;
-    }
+    if (!navigator.onLine) return say(offline);
     busy = true;
     let failed = 0,
       bad = false,
@@ -241,12 +219,12 @@ export function open() {
           stop = () => one.abort(),
           timer = setTimeout(stop, 25000);
         ctrl.signal.addEventListener("abort", stop);
-        info.textContent = "Updating feeds… " + done + " / " + total;
+        say("Updating feeds… " + done + " / " + total, rows.length);
         try {
-          let r = await fetch(
-            "/feeds?i=" + group + (mode === "Data Saver" ? "&small=1" : ""),
-            { headers: { "X-Atom-Key": get("key", "") }, signal: one.signal },
-          );
+          let r = await fetch("/feeds?i=" + group + (saver ? "&small=1" : ""), {
+            headers: { "X-Atom-Key": get("key", "") },
+            signal: one.signal,
+          });
           if (r.status === 403) {
             bad = true;
             break;
@@ -259,8 +237,8 @@ export function open() {
               cache[i] = { time: Date.now(), items: result[i] };
               fresh = true;
             } else failed++;
-          // Show each batch as it lands, unless a summary is being read.
-          if (!$("#stories details[open]")) draw();
+          // Show each batch as it lands, unless a story is being read.
+          draw();
         } catch (e) {
           failed += group.length;
         } finally {
@@ -274,22 +252,24 @@ export function open() {
     if (!live) return;
     busy = false;
     access.hidden = !bad;
-    access.style.display = bad ? "flex" : "none";
     if (bad) save("key", "");
-    info.textContent = !navigator.onLine
-      ? "Offline · Showing cached stories. Refresh when connected."
-      : bad
-        ? "Check your news access code."
-        : !need().length && filter !== "Saved"
-          ? "Select matching topics and publications in Settings."
-          : failed
-            ? failed +
-              " feeds unavailable. Showing available and cached stories."
-            : "Showing cached headlines • " + need().length + " feeds";
+    const ok = navigator.onLine && !bad && !failed && need().length;
+    say(
+      !navigator.onLine
+        ? offline
+        : bad
+          ? "Check your access code."
+          : !need().length && filter !== "Saved"
+            ? "Select matching topics and publications in Settings."
+            : failed
+              ? failed + " feeds unavailable. Showing the rest."
+              : "Showing cached headlines • " + need().length + " feeds",
+      ok || filter === "Saved",
+    );
     if (done > failed) {
       save("cache", cache);
       fresh = false;
-      if (!$("#stories details[open]")) draw();
+      draw();
     }
     if (again && !bad) {
       again = false;
@@ -305,57 +285,40 @@ export function open() {
     }
   };
   main.onclick = (e) => {
-    let a = e.target.dataset.act;
-    if (!a) return;
-    let [k, n] = a.split(":"),
-      row = rows[offset + Number(n)];
+    const from = e.target.closest("[data-act]");
+    if (!from) return;
+    const [k, n] = from.dataset.act.split(":");
+    if (k === "open") return show(rows[+n]);
     if (k === "refresh") return refresh(true);
+    if (k === "save") {
+      if (saved.length >= 100 && !has(current))
+        return say("Remove a saved story first. The limit is 100.");
+      saved = has(current)
+        ? saved.filter((s) => s.url !== current.url)
+        : [current, ...saved];
+      save("saved", saved);
+      from.textContent = has(current) ? "Saved ✓" : "Save";
+      return;
+    }
+    if (k === "back") {
+      current = 0;
+      draw();
+      return scrollTo(0, top);
+    }
     if (k === "wide") wide = !wide;
     if (k === "filter") {
       filter = n;
       offset = 0;
-      draw();
-      if (mode !== "Data Saver" && n !== "Saved") refresh(false);
-      return;
+      wide = saver;
     }
-    if (k === "more" || k === "prev") {
-      offset = Math.max(0, offset + (k === "more" ? limit : -limit));
-      draw();
-      $("#stories").scrollIntoView();
-      return;
-    }
-    if (k === "save") {
-      if (saved.length >= 100 && !has(row)) {
-        info.textContent =
-          "Remove a bookmark to save another story (100 maximum).";
-        return;
-      }
-      saved = has(row)
-        ? saved.filter((s) => s.url !== row.url)
-        : [row, ...saved].slice(0, 100);
-      save("saved", saved);
-      if (filter !== "Saved") {
-        e.target.textContent = has(row) ? "Unsave" : "Save";
-        return;
-      }
-    }
-    if (k === "read") {
-      read = read.includes(row.url)
-        ? read.filter((s) => s !== row.url)
-        : [row.url, ...read].slice(0, 500);
-      save("read", read);
-      e.target.textContent = read.includes(row.url)
-        ? "Mark unread"
-        : "Mark read";
-      e.target
-        .closest("article")
-        .classList.toggle("read", read.includes(row.url));
-      return;
-    }
+    if (k === "more") offset += limit;
+    if (k === "prev") offset -= limit;
     draw();
+    if (k !== "wide") scrollTo(0, 0);
+    if (k === "filter" && !saver && n !== "Saved") refresh(false);
   };
   draw();
-  if (mode !== "Data Saver" && get("key", "")) refresh(false);
+  if (!saver && get("key", "")) refresh(false);
   return () => {
     live = false;
     clearTimeout(searchTimer);

@@ -4,7 +4,7 @@ A fast, built-in entertainment app for older Teslas, made for the browser in a 2
 
 ![Atom's home screen: a large thin clock above a glowing horizon, with a dock of five apps](docs/home.png)
 
-Heavy social media sites struggle on that hardware. Atom keeps its own part as small as possible: the home screen and almost every built-in screen arrive in a single response of about 19 KB gzipped, plus 3 KB when Reddit is first opened, with no framework and no runtime dependencies.
+Heavy social media sites struggle on that hardware. Atom keeps its own part as small as possible: the home screen and almost every built-in screen arrive in a single response of about 20 KB gzipped, plus 3 KB when Reddit is first opened, with no framework and no runtime dependencies.
 
 ## What it does
 

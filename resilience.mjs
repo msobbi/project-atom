@@ -82,7 +82,13 @@ async function atom(
     log,
     go,
     context,
-    act: (a) => page.click('[data-act="' + a + '"]'),
+    // Quieter choices sit behind the three dots, so open those first.
+    act: async (a) => {
+      const it = page.locator('[data-act="' + a + '"]'),
+        dots = page.locator('[data-act="wide"]');
+      if (!(await it.isVisible()) && (await dots.count())) await dots.click();
+      await it.click();
+    },
     info: () => page.innerText("#info"),
     // Apps open on content. Return to the library, then choose an entry.
     play: async (n) => {
@@ -172,7 +178,7 @@ test("News opens on Today and loads only its ten feeds, two trips at a time", as
     "Sydney",
     "Technology",
   ]);
-  assert.ok((await page.locator("#stories .entry").count()) <= 20);
+  assert.ok((await page.locator("#stories .line").count()) <= 20);
 });
 test("a stalled feed cannot lock News refresh", async (t) => {
   const { page, go, act, info } = await atom(t, {
@@ -180,7 +186,7 @@ test("a stalled feed cannot lock News refresh", async (t) => {
     feeds: (ids, call) => (call === 1 ? new Promise(() => {}) : all(ids)),
   });
   await go("news");
-  await page.waitForSelector(".entry");
+  await page.waitForSelector("#stories .line");
   await page.clock.fastForward(30000);
   await settled(page);
   assert.match(await info(), /feeds? unavailable/);
@@ -195,7 +201,7 @@ test("leaving News keeps feeds that already arrived", async (t) => {
     feeds: (ids, call) => (call === 1 ? all(ids) : new Promise(() => {})),
   });
   await go("news");
-  await page.waitForSelector(".entry");
+  await page.waitForSelector("#stories .line");
   await go("home");
   const kept = await page.evaluate(() =>
     Object.keys(JSON.parse(localStorage.getItem("atom.cache") || "{}")),
@@ -219,7 +225,7 @@ test("News pages stay bounded and usable offline", async (t) => {
   await context.setOffline(true);
   const seen = new Set();
   for (;;) {
-    const titles = await page.locator("article h2").allTextContents();
+    const titles = await page.locator("#stories .line b").allTextContents();
     assert.ok(titles.length <= 20);
     titles.forEach((x) => seen.add(x));
     if (!(await page.locator('[data-act="more"]').count())) break;
@@ -233,7 +239,7 @@ test("News pages stay bounded and usable offline", async (t) => {
   await go("home");
   await go("news");
   // The stub gives one technology source, which is capped at two stories.
-  assert.equal(await page.locator("#stories .entry").count(), 17);
+  assert.equal(await page.locator("#stories .line").count(), 11);
   assert.deepEqual(log.errors, []);
 });
 test("rapid swipes load only the video you stop on", async (t) => {
@@ -630,7 +636,7 @@ test("city sections lead with stories about that city", async (t) => {
   await settled(page);
   assert.deepEqual(
     await page
-      .locator("#stories section:nth-child(2) summary span")
+      .locator('#stories section:has-text("Melbourne trains") .line b')
       .allTextContents(),
     ["Melbourne trains return", "A letter about Cuba", "Old Melbourne story"],
   );
@@ -769,9 +775,9 @@ test("several accounts can be added at once", async (t) => {
   assert.match(await page.innerText("#queue .entry >> nth=0"), /@one/);
 });
 test("Reddit starts with five communities", async (t) => {
-  const { page, go, log } = await atom(t);
+  const { page, go, act, log } = await atom(t);
   await go("reddit");
-  await page.click('[data-act="library"]');
+  await act("library");
   const text = await page.innerText("#queue");
   for (const name of ["soccer", "apple", "psg", "movies", "teslaaustralia"])
     assert.ok(text.toLowerCase().includes("r/" + name), name);
@@ -790,7 +796,7 @@ test("personal news topics load only when opened", async (t) => {
   assert.equal(await page.locator("#stories section").count(), 4);
   log.feeds.length = 0;
   await act("filter:PSG");
-  await page.waitForSelector("article");
+  await page.waitForSelector("#stories .line");
   assert.deepEqual(log.feeds, [[25]]);
 });
 const face = (page) =>
@@ -870,7 +876,7 @@ const settle = async (page, log, n) => {
   assert.equal(log.reddit.length, n);
   await ready(page);
 };
-const titles = (page) => page.locator("#posts .entry b").allInnerTexts();
+const titles = (page) => page.locator("#posts .line b").allInnerTexts();
 test("Reddit opens on one feed mixed from every community", async (t) => {
   const { page, go, act, log } = await atom(t, {
     store: two,
@@ -901,7 +907,7 @@ test("Reddit spaces its requests and waits for the stated expiry", async (t) => 
     reddit: (q) => ({ posts: posts(q.r), wait: 9000 }),
   });
   await go("reddit");
-  await page.waitForSelector("#posts .entry");
+  await page.waitForSelector("#posts .line");
   await page.waitForTimeout(150);
   assert.equal(log.reddit.length, 1);
   await settle(page, log, 2);
@@ -937,16 +943,16 @@ test("a Reddit post opens inside Atom with its photo, text and comments", async 
   assert.equal(log.social.length, 0, "photos wait until a post is opened");
   await act("open:1");
   assert.match(
-    await page.innerText("#post"),
+    await page.innerText(".story"),
     /apple post 0[\s\S]*Body of apple 0/,
   );
-  assert.equal(await page.locator("#post img").getAttribute("src"), image);
+  assert.equal(await page.locator(".story img").getAttribute("src"), image);
   assert.equal(
-    await page.locator('#post a:text("Article")').getAttribute("href"),
+    await page.locator('.story a:text("Article")').getAttribute("href"),
     "https://example.com/story",
   );
   assert.equal(
-    await page.locator('#post a:text("Reddit")').getAttribute("href"),
+    await page.locator('.story a:text("Reddit")').getAttribute("href"),
     "https://www.reddit.com/r/apple/comments/app0/a_post/",
   );
   assert.equal(log.reddit.length, 2, "comments load only when asked for");
@@ -958,7 +964,7 @@ test("a Reddit post opens inside Atom with its photo, text and comments", async 
   assert.deepEqual(log.reddit[2], { r: "apple", id: "app0", slug: "a_post" });
   assert.match(await page.innerText("#comments"), /<b>Nice<\/b>/);
   await act("back");
-  assert.equal(await page.locator("#post img").count(), 0);
+  assert.equal(await page.locator(".story img").count(), 0);
   assert.equal((await titles(page)).length, 6);
   assert.deepEqual(log.errors, []);
 });
@@ -974,9 +980,9 @@ test("a missing Reddit photo is explained, not left broken", async (t) => {
   await settle(page, log, 2);
   await act("open:0");
   await page.waitForFunction(() =>
-    /Photo unavailable/.test(document.querySelector("#post").textContent),
+    /Photo unavailable/.test(document.querySelector(".story").textContent),
   );
-  assert.equal(await page.locator("#post img").count(), 0);
+  assert.equal(await page.locator(".story img").count(), 0);
 });
 test("Reddit keeps showing saved posts when its feed service fails", async (t) => {
   let down = false;
@@ -1018,7 +1024,7 @@ test("Reddit stops asking when told to slow down", async (t) => {
 });
 test("a community being prepared is tried again a few times only", async (t) => {
   let after = 1;
-  const { page, go, log } = await atom(t, {
+  const { page, go, act, log } = await atom(t, {
     store: { ...unlocked, ...list("reddit", "https://www.reddit.com/r/psg/") },
     reddit: (q, n) =>
       n > after
@@ -1030,7 +1036,7 @@ test("a community being prepared is tried again a few times only", async (t) => 
   assert.equal((await titles(page)).length, 5);
   after = 99;
   await page.clock.runFor(9100000);
-  await page.click('[data-act="refresh"]');
+  await act("refresh");
   for (let i = 0; i < 30; i++) {
     await page.clock.runFor(2000);
     await page.waitForTimeout(5);
@@ -1094,9 +1100,9 @@ test("Reddit pages stay bounded, and Data Saver waits to be asked", async (t) =>
   await act("prev");
   assert.equal((await titles(page))[0], first);
   await act("open:0");
-  assert.equal(await page.locator("#post img").count(), 0);
+  assert.equal(await page.locator(".story img").count(), 0);
   await act("photo");
-  assert.equal(await page.locator("#post img").count(), 1);
+  assert.equal(await page.locator(".story img").count(), 1);
 });
 test("leaving Reddit stops its requests", async (t) => {
   const { page, go, log } = await atom(t, {
@@ -1104,7 +1110,7 @@ test("leaving Reddit stops its requests", async (t) => {
     reddit: (q) => ({ posts: posts(q.r), wait: 9000 }),
   });
   await go("reddit");
-  await page.waitForSelector("#posts .entry");
+  await page.waitForSelector("#posts .line");
   await go("home");
   await page.clock.runFor(20000);
   await page.waitForTimeout(100);
@@ -1119,4 +1125,84 @@ test("a Reddit reader that cannot load leaves the library working", async (t) =>
   await page.waitForSelector("#queue .entry");
   assert.equal(await page.locator("#queue .entry").count(), 2);
   assert.deepEqual(log.errors, []);
+});
+
+for (const app of ["news", "reddit"])
+  test(
+    app + " shows one row of words and headlines, nothing else",
+    async (t) => {
+      const { page, go, act, log } = await atom(t, {
+        store: two,
+        feeds: all,
+        reddit: (q) => ({ posts: posts(q.r), wait: 9000 }),
+      });
+      await go(app);
+      if (app === "news") await settled(page);
+      else await settle(page, log, 2);
+      const rows = () =>
+        page.evaluate(() => {
+          const list = document.querySelector("main .line").offsetTop;
+          const tops = Array.from(document.querySelectorAll("main .bar *"))
+            .filter((e) => e.offsetParent && /^(A|BUTTON)$/.test(e.tagName))
+            .map((e) => e.getBoundingClientRect().top);
+          return { list, one: new Set(tops).size };
+        });
+      const before = await rows();
+      assert.equal(before.one, 1);
+      // Headlines start near the top. The status speaks only when needed.
+      assert.ok(before.list < 720 / 3, "list starts at " + before.list);
+      assert.equal(await page.locator("#options").isVisible(), false);
+      assert.equal(await page.locator("#info").isVisible(), false);
+      await act("wide");
+      assert.ok(await page.locator('[data-act="refresh"]').isVisible());
+      await act("wide");
+      assert.deepEqual(await rows(), before);
+      assert.deepEqual(log.errors, []);
+    },
+  );
+test("a News story opens alone, saves, and returns to the same place", async (t) => {
+  const { page, go, act, log } = await atom(t, {
+    store: { key: JSON.stringify(KEY) },
+    feeds: all,
+  });
+  await go("news");
+  await settled(page);
+  await act("filter:PSG");
+  await page.waitForFunction(
+    () => document.querySelectorAll("#stories .line").length === 16,
+  );
+  await page.evaluate(() => scrollTo(0, 300));
+  const at = await page.evaluate(() => scrollY),
+    title = await page.locator('[data-act="open:6"] b').innerText();
+  await page.evaluate(() =>
+    document.querySelector('[data-act="open:6"]').click(),
+  );
+  assert.equal(await page.innerText(".story h2"), title);
+  assert.equal(await page.locator("#stories .line").count(), 0);
+  await act("save");
+  assert.equal(await page.innerText('[data-act="save"]'), "Saved ✓");
+  await act("back");
+  assert.equal(await page.evaluate(() => scrollY), at);
+  assert.equal(await page.locator("#stories .line.read").count(), 1);
+  await act("filter:Saved");
+  assert.deepEqual(await page.locator("#stories .line b").allInnerTexts(), [
+    title,
+  ]);
+  assert.deepEqual(log.errors, []);
+});
+test("closing the News options clears a search", async (t) => {
+  const { page, go, act } = await atom(t, {
+    store: { key: JSON.stringify(KEY) },
+    feeds: all,
+  });
+  await go("news");
+  await settled(page);
+  const count = () => page.locator("#stories .line").count();
+  const full = await count();
+  await act("wide");
+  await page.fill("#query", "nothing matches this");
+  await page.clock.runFor(200);
+  assert.equal(await count(), 0);
+  await act("wide");
+  assert.equal(await count(), full);
 });

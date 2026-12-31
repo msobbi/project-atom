@@ -51,7 +51,11 @@ try {
     let elapsed = await page.evaluate(async (n) => {
       let t = performance.now();
       document.querySelector('.apps a[href="#' + n + '"]').click();
-      while (!document.querySelector(n === "news" ? "#query" : "#add"))
+      while (
+        !document.querySelector(
+          { news: "#stories", reddit: "#posts" }[n] || "#add",
+        )
+      )
         await new Promise(requestAnimationFrame);
       let elapsed = performance.now() - t;
       document.querySelector("#brand").click();

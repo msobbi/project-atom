@@ -1,7 +1,22 @@
 // Read-only Reddit, drawn by Atom. The Worker fetches public feeds through
 // Open RSS, so there is no Reddit sign-in, script or frame here. This file is
 // loaded only when Reddit is opened. Atom's own helpers are handed to it.
-let $, main, get, save, mode, btn, page, link, esc, item;
+let $,
+  main,
+  get,
+  save,
+  mode,
+  btn,
+  link,
+  esc,
+  item,
+  gate,
+  ago,
+  bar,
+  back,
+  line,
+  pager,
+  story;
 const sorts = { hot: "Hot", new: "New", top: "Top today" },
   gap = 1500;
 // Kept while Atom is open, so leaving and returning cannot skip a wait.
@@ -9,7 +24,24 @@ let hold = 0,
   last = 0;
 const talk = new Map();
 export function open(atom, library, starters) {
-  ({ $, main, get, save, mode, btn, page, link, esc, item } = atom);
+  ({
+    $,
+    main,
+    get,
+    save,
+    mode,
+    btn,
+    link,
+    esc,
+    item,
+    gate,
+    ago,
+    bar,
+    back,
+    line,
+    pager,
+    story,
+  } = atom);
   let stop = () => {};
   function feed() {
     stop();
@@ -17,7 +49,7 @@ export function open(atom, library, starters) {
       stop();
       const close = library(),
         click = main.onclick;
-      $("main .row").insertAdjacentHTML("beforeend", btn("Read feed", "feed"));
+      $("main .row").insertAdjacentHTML("beforeend", btn("Done", "feed", true));
       main.onclick = (e) =>
         e.target.dataset.act === "feed" ? feed() : click(e);
       stop = close;
@@ -40,6 +72,8 @@ function read(toLibrary, starters) {
     live = true,
     busy = false,
     again = false,
+    // Data Saver waits to be asked, so Refresh stays in view.
+    wide = mode === "Data Saver",
     sleeping,
     wake,
     top = 0;
@@ -50,18 +84,20 @@ function read(toLibrary, starters) {
   const shown = () => (tab ? [tab] : names);
   const kept = (r) => (cache[id(r)] || { posts: [] }).posts;
   main.innerHTML =
-    page("Reddit") +
-    '<div id="tabs" class="row"></div><div id="sorts" class="row"></div><form id="access" class="row"><input type="password" required autocomplete="off" maxlength="50" placeholder="Private access code" aria-label="Private access code"><button>Unlock Reddit</button></form><small id="info" role="status"></small><div id="posts"></div><div id="post"></div>';
+    '<div id="tabs" class="bar"></div><div id="options" class="quiet" hidden></div>' +
+    gate("Reddit") +
+    '<div id="posts"></div>';
   const info = $("#info"),
     access = $("#access");
-  const lock = (on) => {
-    access.hidden = !on;
-    access.style.display = on ? "flex" : "none";
+  const lock = (on) => (access.hidden = !on);
+  // Said aloud only when there is nothing to read yet, or something is wrong.
+  const say = (text, ok) => {
+    info.textContent = text;
+    info.className = ok ? "ok" : "";
   };
   lock(!get("key", ""));
   if (!get("key", ""))
-    info.textContent =
-      "Enter your access code to read Reddit here. It is the same code as News.";
+    say("Enter your access code. It is the same one as News.");
   access.onsubmit = (e) => {
     e.preventDefault();
     save("key", access.elements[0].value.trim());
@@ -69,13 +105,7 @@ function read(toLibrary, starters) {
     lock(false);
     refresh();
   };
-  const dates = new Intl.DateTimeFormat("en-AU", {
-    day: "numeric",
-    month: "short",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  const meta = (p) => "r/" + p.r + " · " + p.by + " · " + dates.format(p.date);
+  const note = (p) => "r/" + p.r + " · " + ago(p.date);
   function collect() {
     const lists = shown().map(kept);
     if (sort === "new")
@@ -90,87 +120,63 @@ function read(toLibrary, starters) {
   }
   function draw() {
     if (current) return;
-    $("#tabs").innerHTML =
-      btn("My feed", "tab:", !tab) +
-      names.map((r) => btn("r/" + r, "tab:" + r, tab === r)).join("");
-    $("#sorts").innerHTML =
+    const tabs = { All: "tab:" };
+    for (const r of names) tabs[r] = "tab:" + r;
+    $("#tabs").innerHTML = bar(tabs, tab || "All");
+    $("#options").hidden = !wide;
+    $("#options").innerHTML =
       Object.keys(sorts)
         .map((s) => btn(sorts[s], "sort:" + s, s === sort))
         .join("") +
       btn("Refresh", "refresh") +
-      btn("Communities", "library");
+      btn("Edit communities", "library") +
+      link("Posts by Open RSS ↗", "https://openrss.org/");
     rows = collect();
     if (offset >= rows.length) offset = 0;
     const end = Math.min(rows.length, offset + size);
-    $("#posts").innerHTML =
-      rows
-        .slice(offset, end)
-        .map(
-          (p, i) =>
-            '<div class="entry"><button data-act="open:' +
-            (offset + i) +
-            '"><b style="font-weight:500">' +
-            esc(p.title) +
-            "</b><br><small>" +
-            esc(meta(p)) +
-            (p.image ? " · Photo" : p.out ? " · Link" : "") +
-            "</small></button></div>",
-        )
-        .join("") +
-      (rows.length
-        ? '<div class="row">' +
-          (offset ? btn("Previous", "prev") : "") +
-          (offset + 1) +
-          "–" +
-          end +
-          " of " +
-          rows.length +
-          (end < rows.length ? btn("Next", "more") : "") +
-          "</div>"
-        : names.length
-          ? ""
-          : "<p>Add a community to start your feed.</p>");
+    $("#posts").innerHTML = rows.length
+      ? rows
+          .slice(offset, end)
+          .map((p, i) => line("open:" + (offset + i), p.title, note(p)))
+          .join("") + pager(offset, end, rows.length)
+      : names.length
+        ? ""
+        : "<p>Add a community to start your feed.</p>";
   }
   const photo = (p) =>
-    '<img alt="" decoding="async" referrerpolicy="no-referrer" style="display:block;max-width:100%;max-height:70vh;border-radius:16px;margin:16px 0" src="' +
+    '<img alt="" decoding="async" referrerpolicy="no-referrer" src="' +
     esc(p.image) +
     '">';
-  const lines = (text) =>
-    '<p style="white-space:pre-line;overflow-wrap:anywhere;color:inherit">' +
-    esc(text) +
-    "</p>";
   function show(p) {
     if (!current) top = scrollY;
     current = p;
-    $("#tabs").innerHTML = btn("‹ Back to feed", "back");
-    $("#sorts").innerHTML = "";
-    $("#posts").innerHTML = "";
-    $("#post").innerHTML =
-      "<article><small>" +
-      esc(meta(p)) +
-      '</small><h2 style="overflow-wrap:anywhere">' +
-      esc(p.title) +
-      "</h2>" +
+    $("#tabs").innerHTML = back;
+    $("#options").hidden = true;
+    $("#posts").innerHTML = story(
+      p.title,
+      note(p) + " · " + p.by,
       (p.image
         ? mode === "Data Saver"
           ? btn("Show photo", "photo")
           : photo(p)
-        : "") +
-      (p.text ? lines(p.text) : "") +
-      '<div class="row">' +
+        : "") + (p.text ? "<p>" + esc(p.text) + "</p>" : ""),
       btn("Comments", "comments") +
-      (p.out ? link("Article ↗", p.out) : "") +
-      link(
-        "Reddit ↗",
-        "https://www.reddit.com/r/" +
-          p.r +
-          "/comments/" +
-          p.id +
-          "/" +
-          p.slug +
-          "/",
-      ) +
-      '</div><div id="comments" role="status"></div></article>';
+        (p.out ? link("Article ↗", p.out) : "") +
+        link(
+          "Reddit ↗",
+          "https://www.reddit.com/r/" +
+            p.r +
+            "/comments/" +
+            p.id +
+            "/" +
+            p.slug +
+            "/",
+        ),
+    );
+    $(".story").insertAdjacentHTML(
+      "beforeend",
+      '<div id="comments" role="status"></div>',
+    );
     scrollTo(0, 0);
   }
   // One image is in the page at a time. Its failure is said, not left broken.
@@ -179,12 +185,6 @@ function read(toLibrary, starters) {
       e.target.outerHTML = "<small>Photo unavailable here.</small>";
   }
   main.addEventListener("error", broken, true);
-  function back() {
-    current = null;
-    $("#post").innerHTML = "";
-    draw();
-    scrollTo(0, top);
-  }
   const pause = (ms) =>
     new Promise((done) => {
       wake = done;
@@ -223,22 +223,17 @@ function read(toLibrary, starters) {
   async function refresh() {
     if (!get("key", "")) return lock(true);
     if (busy) return (again = true);
-    if (!navigator.onLine) {
-      info.textContent = "Offline · Showing saved posts.";
-      return;
-    }
+    if (!navigator.onLine) return say("Offline · Showing saved posts.");
     const due = () =>
       shown().filter((r) => !cache[id(r)] || cache[id(r)].until <= Date.now());
     const tries = {};
     let failed = 0,
       denied = false,
       queue = due();
-    const total = queue.length;
     busy = true;
     while (live && queue.length && !denied && !again && hold <= Date.now()) {
       const r = queue.shift();
-      info.textContent =
-        "Updating r/" + r + "… " + (total - queue.length) + " / " + total;
+      say("Loading r/" + r + "…", rows.length);
       let wait = 900;
       try {
         const key = id(r),
@@ -278,19 +273,18 @@ function read(toLibrary, starters) {
     if (denied) {
       save("key", "");
       lock(true);
-      info.textContent = "Check your access code.";
-      return;
+      return say("Check your access code.");
     }
     draw();
-    info.textContent =
-      hold > Date.now()
+    const slow = hold > Date.now();
+    say(
+      slow
         ? "The feed service is busy. Showing saved posts. Try again later."
         : failed
-          ? "Showing saved posts · " +
-            failed +
-            (failed > 1 ? " communities" : " community") +
-            " unavailable now."
-          : "Updated · Public posts through Open RSS, usually refreshed daily.";
+          ? "Showing saved posts · " + failed + " unavailable now."
+          : "Updated",
+      !slow && !failed && rows.length,
+    );
   }
   async function comments() {
     const p = current,
@@ -301,11 +295,11 @@ function read(toLibrary, starters) {
         ? all
             .map(
               (c) =>
-                '<div class="entry"><div><small>' +
-                esc(c.by + " · " + dates.format(c.date)) +
-                "</small>" +
-                lines(c.text) +
-                "</div></div>",
+                "<p>" +
+                esc(c.text) +
+                "<br><small>" +
+                esc(c.by + " · " + ago(c.date)) +
+                "</small></p>",
             )
             .join("")
         : "<small>No comments available here yet.</small>");
@@ -348,17 +342,26 @@ function read(toLibrary, starters) {
     if (k === "library") return toLibrary();
     if (k === "refresh") return refresh();
     if (k === "open") return show(rows[+n]);
-    if (k === "back") return back();
+    if (k === "back") {
+      current = null;
+      draw();
+      return scrollTo(0, top);
+    }
     if (k === "comments") return comments();
     if (k === "photo") return (from.outerHTML = photo(current));
     if (k === "more" || k === "prev") {
       offset = Math.max(0, offset + (k === "more" ? size : -size));
       draw();
-      return $("#tabs").scrollIntoView();
+      return scrollTo(0, 0);
+    }
+    if (k === "wide") {
+      wide = !wide;
+      return draw();
     }
     if (k === "tab") tab = n;
     if (k === "sort") save("reddit.sort", (sort = n));
     offset = 0;
+    wide = mode === "Data Saver";
     draw();
     if (mode !== "Data Saver") refresh();
   };

@@ -21,3 +21,7 @@ TikTok runs in public/feed.js as a shuffled feed. It keeps one player on screen 
 ## Reddit reader
 
 public/reddit.js is built as its own file of about 3.3 KB gzipped and imported the first time Reddit is opened, so the first page stays under its 20 KB limit. Shared helpers are passed to it. If it cannot load, the saved library opens instead. The reader asks for one community at a time, at least 1.5 seconds apart, stores up to 15 lists of 20 posts, and never asks again before the stated expiry. One photo is in the page at a time.
+
+## Reading screens
+
+News and Reddit share public/list.js for their rows, story view and menu, and public/list.css for their look. The styles are packed into the first response after atom.css, so opening a screen adds no style sheet.

@@ -14,11 +14,11 @@ const bundle = (file, format) =>
 const js = bundle("atom.js", "iife"),
   // Fetched when Reddit is first opened, so the launcher stays small.
   reddit = bundle("reddit.js", "esm");
-const css = transformSync(fs.readFileSync("public/atom.css", "utf8"), {
-  loader: "css",
-  minify: true,
-  target: "chrome80",
-}).code;
+const css = transformSync(
+  fs.readFileSync("public/atom.css", "utf8") +
+    fs.readFileSync("public/list.css", "utf8"),
+  { loader: "css", minify: true, target: "chrome80" },
+).code;
 const hash = createHash("sha256").update(js).digest("base64");
 const html = fs
   .readFileSync("public/index.html", "utf8")

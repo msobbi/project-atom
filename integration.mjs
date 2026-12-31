@@ -110,6 +110,7 @@ try {
   );
   await act("close");
   await go("reddit");
+  await act("wide");
   await act("library");
   await add("r/technology");
   await act("scope0");
@@ -135,21 +136,25 @@ try {
     console.log(await p.innerText("#info"));
     if (await p.locator("[data-act=more]").count()) {
       await act("more");
-      assert.ok((await p.locator("article").count()) <= 20);
+      assert.ok((await p.locator("#stories .line").count()) <= 20);
       await act("prev");
     }
-    await act("save:0");
+    await act("open:0");
+    await act("save");
+    await act("back");
+    await act("wide");
     await act("filter:Saved");
-    assert.equal(await p.locator("article").count(), 1);
-    await act("read:0");
+    assert.equal(await p.locator("#stories .line").count(), 1);
+    await act("wide");
     await p.context().setOffline(true);
     await act("refresh");
     await p.waitForTimeout(1200);
     console.log("offline", await p.innerText("#info"));
     for (let app of ["instagram", "x", "reddit", "tiktok", "news"])
       await go(app);
+    await act("wide");
     await act("filter:Saved");
-    assert.equal(await p.locator("article.read").count(), 1);
+    assert.equal(await p.locator("#stories .line.read").count(), 1);
     console.log("offline OK");
   }
   assert.deepEqual(errors, []);

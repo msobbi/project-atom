@@ -23,7 +23,7 @@ try {
     assert.equal(await p.evaluate(() => document.body.scrollWidth), width);
     assert.equal(await p.evaluate(() => document.body.scrollHeight), height);
     await p.tap('.apps a[href="#news"]');
-    await p.waitForSelector("#query");
+    await p.waitForSelector("#filters");
     await p.tap("#brand");
     await p.waitForSelector(".apps");
   }
