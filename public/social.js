@@ -18,9 +18,34 @@ import { feed, picks, creators } from "./feed.js";
 const starters = {
   tiktok: Object.keys(creators),
   instagram: ["biteswithlily", "melbfoodieee", "9news", "mkbhd"],
-  reddit: ["r/soccer", "r/apple", "r/psg", "r/movies", "r/teslaaustralia"],
+  reddit: ["r/soccer", "r/apple", "r/psg", "r/movies", "r/TeslaAustralia"],
 };
-export function open() {
+function reddit() {
+  let stop,
+    gone = false;
+  const library = () => open(true);
+  main.innerHTML = page("Reddit") + '<p role="status">Loading…</p>';
+  import("/reddit.js")
+    .catch(() => 0)
+    .then((m) => {
+      if (gone) return;
+      // Without the reader, saved communities and links still open.
+      stop = m
+        ? m.open(
+            { $, main, get, save, mode, btn, page, link, esc, item },
+            library,
+            starters.reddit,
+          )
+        : library();
+    });
+  return () => {
+    gone = true;
+    if (stop) stop();
+  };
+}
+export function open(library) {
+  // Reddit opens on its feed. Its library is this screen, one tap away.
+  if (route === "reddit" && !library) return reddit();
   const app = route,
     tt = app === "tiktok",
     ig = app === "instagram",

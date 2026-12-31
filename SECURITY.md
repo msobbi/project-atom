@@ -9,3 +9,7 @@ Cloudflare and publishers can process necessary request metadata. Loading a soci
 TikTok frames receive Atom's origin as the referrer, never a path. TikTok meters embeds per website and rejects anonymous ones. Instagram and X frames still receive no referrer. Tapping TikTok or Instagram now contacts that service immediately, except in Data Saver.
 
 The X frame uses allow-same-origin only because it is served from platform.twitter.com. Never add that flag to a page served by Atom. Its messages are accepted only from the active frame and that exact origin, and can only change the status text.
+
+## Reddit reader
+
+/reddit needs the same access code as /feeds. Community names, post IDs and titles are checked against strict patterns, and only fixed openrss.org addresses can be requested. Redirects are followed only within Open RSS's Reddit feeds. Post content is reduced to plain text in the Worker and escaped again in the page. Photos are limited by the Content Security Policy to preview.redd.it, external-preview.redd.it and i.redd.it, and are loaded without a referrer. The policy also allows scripts from Atom's own address, because the reader is a separate file fetched when Reddit is opened.

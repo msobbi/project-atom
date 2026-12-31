@@ -58,6 +58,12 @@ test("shipped page size and script policy", async () => {
   let total = gzipSync(html).length;
   console.log(total + " gzip bytes");
   assert.ok(total < 20000);
+  // Loaded only when Reddit is opened, and held to its own limit.
+  r = await packed.fetch(new Request("https://localhost/reddit.js"), {});
+  assert.match(r.headers.get("content-type"), /^text\/javascript/);
+  total = gzipSync(await r.text()).length;
+  console.log(total + " gzip bytes for Reddit");
+  assert.ok(total < 4000);
 });
 test("all samples present", () => {
   for (let h of [360, 480, 720, 1080])
@@ -289,4 +295,171 @@ test("grouped feeds stay private, bounded and isolate one failure", async (t) =>
   assert.equal(body[0].length, 1);
   assert.equal(body[1], null);
   assert.equal(body[2][0].title, "T");
+});
+// The shape OpenRSS returned on 31 December 2026, with invented posts.
+const entry = (n, body, path = "comments/abc" + n + "/a_post_" + n + "/") =>
+  "<entry><updated>2026-12-30T0" +
+  n +
+  ":00:00.000Z</updated><id>x</id><title><![CDATA[Post " +
+  n +
+  " &amp; <b>more</b>]]></title><published>2026-12-30T0" +
+  n +
+  ':00:00.000Z</published><author><name>/u/someone</name><uri>x</uri></author><link href="https://www.reddit.com/r/soccer/' +
+  path +
+  '" rel="alternate"></link><content type="html">' +
+  body.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") +
+  '&lt;p&gt;- (/u/someone) &lt;a href="https://www.reddit.com/x"&gt;December 30, 2026&lt;/a&gt;&lt;/p&gt;</content></entry>';
+const atomFeed = (...entries) =>
+  '<feed xmlns="http://www.w3.org/2005/Atom"><title>t</title><updated>2026-12-30T09:00:00Z</updated>' +
+  entries.join("") +
+  "</feed>";
+const secret = [{ headers: { "X-Atom-Key": "test" } }, { NEWS_KEY: "test" }];
+test("Reddit posts keep their text, photo and article link, and nothing unsafe", async (t) => {
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response(
+        atomFeed(
+          entry(
+            1,
+            "<p>\n      First &amp; line\n    </p><p>Second</p><script>x</script>",
+          ),
+          entry(
+            2,
+            '<p><a href="https://www.reddit.com/r/x"><img src="https://preview.redd.it/a.jpeg?width=640&amp;s=1"></a></p>',
+          ),
+          entry(
+            3,
+            '<p><a href="https://example.com/story?a=1&amp;b=2">https://example.com/story?a=1&amp;b=2</a></p>',
+          ),
+          entry(
+            4,
+            '<img src="https://evil.invalid/a.png"><a href="javascript:alert(1)">javascript:alert(1)</a>',
+          ),
+          entry(5, "<p>x</p>", "wiki/index/"),
+        ),
+        { headers: { "cache-control": "public,max-age=9000", age: "1000" } },
+      ),
+  );
+  const body = await (
+    await request("/reddit?r=soccer&sort=hot", ...secret)
+  ).json();
+  assert.equal(body.wait, 8000);
+  assert.equal(body.posts.length, 4);
+  const [text, photo, article, unsafe] = body.posts;
+  assert.deepEqual(text, {
+    id: "abc1",
+    slug: "a_post_1",
+    r: "soccer",
+    title: "Post 1 & more",
+    by: "u/someone",
+    date: Date.parse("2026-12-30T01:00:00Z"),
+    text: "First & line\nSecond",
+  });
+  assert.equal(photo.image, "https://preview.redd.it/a.jpeg?width=640&s=1");
+  assert.equal(photo.text, "");
+  assert.equal(article.out, "https://example.com/story?a=1&b=2");
+  assert.equal(article.text, "");
+  assert.equal(unsafe.image, undefined);
+  assert.equal(unsafe.out, undefined);
+});
+test("Reddit is private, and only fixed OpenRSS addresses can be asked for", async (t) => {
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    asked.push(url);
+    assert.match(
+      options.headers["User-Agent"],
+      /^AtomReader\/\S+ \(personal feed reader\)$/,
+    );
+    assert.match(options.headers.Accept, /application\/atom\+xml/);
+    return new Response(atomFeed(entry(1, "<p>x</p>")));
+  });
+  assert.equal((await request("/reddit?r=soccer")).status, 403);
+  for (const bad of [
+    "",
+    "?r=../x",
+    "?r=a",
+    "?r=soccer&sort=best",
+    "?r=soccer&id=../../x&slug=a",
+    "?r=soccer&id=abc1",
+    "?r=soccer&id=abc1&slug=a/b",
+    "?r=soccer&id=abc1&slug=%25zz",
+  ])
+    assert.equal((await request("/reddit" + bad, ...secret)).status, 400, bad);
+  assert.equal(asked.length, 0);
+  for (const q of [
+    "?r=soccer",
+    "?r=soccer&sort=new",
+    "?r=soccer&sort=top",
+    "?r=soccer&id=abc1&slug=le%25C3%25A3o_x",
+  ])
+    assert.equal((await request("/reddit" + q, ...secret)).status, 200, q);
+  const base = "https://openrss.org/feed/www.reddit.com/r/soccer/";
+  assert.deepEqual(asked, [
+    base + "hot/",
+    base + "new/",
+    base + "top/?t=day",
+    base + "comments/abc1/le%C3%A3o_x/",
+  ]);
+});
+test("Reddit comments are read from a thread", async (t) => {
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response(
+        atomFeed(
+          entry(1, "<div><p>Agreed</p></div>", "comments/abc1/comment/zz1/"),
+          entry(2, "<p>The post itself</p>", "comments/abc1/a_post/"),
+        ),
+      ),
+  );
+  const body = await (
+    await request("/reddit?r=soccer&id=abc1&slug=a_post", ...secret)
+  ).json();
+  assert.deepEqual(body.comments, [
+    {
+      by: "u/someone",
+      date: Date.parse("2026-12-30T01:00:00Z"),
+      text: "Agreed",
+    },
+  ]);
+});
+test("Reddit follows a corrected address, and only on OpenRSS", async (t) => {
+  let to = "https://openrss.org/feed/www.reddit.com/r/TeslaAustralia/hot/";
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    asked.push(url);
+    return asked.length % 2
+      ? new Response(null, { status: 301, headers: { Location: to } })
+      : new Response(atomFeed(entry(1, "<p>x</p>")));
+  });
+  const ask = () => request("/reddit?r=teslaaustralia", ...secret);
+  assert.equal((await ask()).status, 200);
+  assert.equal(asked[1], to);
+  asked.length = 0;
+  to = "https://evil.invalid/feed/www.reddit.com/r/x/hot/";
+  assert.equal((await ask()).status, 502);
+  assert.equal(asked.length, 1);
+});
+test("Reddit passes on a feed being prepared and a request to slow down", async (t) => {
+  let reply;
+  t.mock.method(globalThis, "fetch", async () => reply);
+  const ask = () => request("/reddit?r=soccer", ...secret);
+  reply = new Response(
+    "<feed><meta><generating>true</generating></meta></feed>",
+    { headers: { "cache-control": "public,max-age=4" } },
+  );
+  assert.deepEqual(await (await ask()).json(), {
+    posts: [],
+    wait: 4,
+    preparing: true,
+  });
+  reply = new Response("", { status: 429, headers: { "Retry-After": "300" } });
+  let r = await ask();
+  assert.equal(r.status, 429);
+  assert.deepEqual(await r.json(), { wait: 300 });
+  reply = new Response("", { status: 404 });
+  assert.equal((await ask()).status, 404);
 });

@@ -49,3 +49,22 @@ The viewer now frames platform.twitter.com/embed/Tweet.html, the document that X
 - TikTok player behaviour, measured 31 December 2026. The index parameter only reaches the first 15 videos of a playlist. Loaded without autoplay the player never reports ready and ignores play, so a waiting player has to start muted and be paused. Resuming it mutes it again a moment later. In WebKit, sound turned on without a touch behind it pauses the video, while real taps and swipes are accepted.
 - The feed holds about 300 videos: recent ones chosen by hand and the first 15 of selected playlists. public/feed.js lists them.
 - WebKit sound test: evaluateJavaScript counts as a user gesture and hid the silent start. Use the gesture-free variant and measure real audio output. TikTok reporting that it is unmuted is not proof of sound.
+
+## Reddit posts inside Atom, 31 December 2026
+
+Posts and comments come from [Open RSS](https://openrss.org/feeds), a nonprofit feed service that lists Reddit among its supported sites. Four services were checked first:
+
+|Service|Finding|Used|
+|---|---|---|
+|[Open RSS](https://openrss.org/)|Returned genuine posts for all five starting communities, including one 14 minutes old, with text, photos, authors and article links. Thread feeds returned real comments. It identifies itself to the sites it reads and says it respects a site that blocks it.|Yes|
+|[Arctic Shift](https://github.com/ArthurHeitmann/arctic_shift)|Allows API use, but answered 500 "Technical difficulties". Its author reported on issue 99 that Reddit had started blocking something and new data had stopped. Nothing recent to verify.|No|
+|[Eddrit](https://github.com/corenting/eddrit)|Its README says it mimics Reddit's official clients to bypass rate limiting. Same conflict as Redlib.|No|
+|[Hushread](https://hushread.com/)|A reader app. Adding communities is a paid feature and no API was found.|No|
+
+- [Terms](https://openrss.org/terms): personal, noncommercial use, no redistribution. The route therefore needs the private access code and must stay private.
+- [Developer guide](https://openrss.org/guides/developers-guide-to-open-rss-feeds): an honest app name, at least 1 to 2 seconds between requests, no repeat before max-age ends, and a stop on 429. The Worker, Cloudflare's cache and the reader each follow this. The guide also asks for a contact in the app name. None is sent yet.
+- Freshness: most feeds stated 25 to 31 hours before the next refresh, so expect about one update a day. A list nobody has used lately can be older at first. r/soccer Hot was 5 days old and r/apple Hot 10 days old when first requested.
+- A new feed is built on first request and can take four tries, more when the community name is in the wrong case. The reader retries a few times, then keeps what it has.
+- Not available: votes, scores, comment counts, replies as a tree, videos, sign-in. Comments are the most recent ones the feed holds, about ten.
+- Photos load from Reddit's image hosts only when a post is opened. That loading has not been verified against the real hosts.
+- There is no second live provider. When Open RSS fails, saved posts remain and every post still links to Reddit.

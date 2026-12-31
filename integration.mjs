@@ -110,6 +110,7 @@ try {
   );
   await act("close");
   await go("reddit");
+  await act("library");
   await add("r/technology");
   await act("scope0");
   assert.equal(

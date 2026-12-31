@@ -60,7 +60,7 @@ const publishers = [
 function abc(id) {
   return "https://www.abc.net.au/news/feed/" + id + "/rss.xml";
 }
-function clean(text) {
+function decode(text) {
   return text
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
     .replace(
@@ -78,7 +78,10 @@ function clean(text) {
           nbsp: " ",
         })[k],
     )
-    .replace(/&#(\d{2,6});/g, (_, n) => String.fromCodePoint(n))
+    .replace(/&#(\d{2,6});/g, (_, n) => String.fromCodePoint(n));
+}
+function clean(text) {
+  return decode(text)
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -141,6 +144,132 @@ async function load(i, small) {
   if (!items.length) throw Error("empty " + r.status + " " + xml.length);
   return small ? items.slice(0, 5) : items;
 }
+// Reddit posts through Open RSS, a nonprofit feed service. Its guide asks for an
+// honest name, spaced requests and no repeat before the stated expiry.
+const openrss = "https://openrss.org/feed/www.reddit.com/r/",
+  sorts = { hot: "hot/", new: "new/", top: "top/?t=day" };
+const seconds = (text) => Math.min(172800, parseInt(text, 10) || 0);
+export function thread(xml) {
+  return xml
+    .split("<entry>", 41)
+    .slice(1)
+    .map((s) => {
+      const part = (a, b) => (s.split(a)[1] || "").split(b)[0];
+      const url = part('<link href="', '"'),
+        // The feed wraps the author's HTML once. The last line is a signature.
+        html = decode(part('<content type="html">', "</content>")).replace(
+          /<p>\s*- \(\/u\/[\s\S]{0,1500}$/,
+          "",
+        ),
+        image = decode((html.match(/<img[^>]*? src="([^"]+)"/) || [])[1] || ""),
+        out = decode(
+          (html.match(/<a[^>]*? href="(https:\/\/[^"]+)"[^>]*>https?:/) ||
+            [])[1] || "",
+        );
+      const lines = decode(
+        html
+          .replace(/<(script|style)[\s\S]*?<\/\1>/g, "")
+          .replace(/\s+/g, " ")
+          .replace(/<li>/g, "• ")
+          .replace(/<br ?\/?>|<\/(p|li|h\d|blockquote)>/g, "\n")
+          .replace(/<[^>]+>/g, ""),
+      )
+        .split("\n")
+        .map((l) => l.trim())
+        // A shared link is offered as a button, not repeated as text.
+        .filter((l) => l && l !== out);
+      const text = lines.join("\n");
+      return {
+        url,
+        title: clean(part("<title>", "</title>")).slice(0, 300),
+        by: clean(part("<name>", "</name>")).replace(/^\//, "").slice(0, 40),
+        date: Date.parse(part("<published>", "</published>")),
+        text: text.length > 2500 ? text.slice(0, 2497) + "…" : text,
+        ...(/^https:\/\/(preview|external-preview|i)\.redd\.it\//.test(
+          image,
+        ) && {
+          image,
+        }),
+        ...(out && !/^https:\/\/\w+\.reddit\.com\//.test(out) && { out }),
+      };
+    });
+}
+async function reddit(params) {
+  const r = params.get("r") || "",
+    sort = params.get("sort") || "hot",
+    id = params.get("id"),
+    slug = params.get("slug") || "";
+  if (
+    !/^\w{2,21}$/.test(r) ||
+    !Object.hasOwn(sorts, sort) ||
+    (id !== null &&
+      !(
+        /^[a-z0-9]{3,12}$/.test(id) &&
+        /^(?:[\w-]|%[0-9a-f]{2}){1,300}$/i.test(slug)
+      ))
+  )
+    return [400, {}];
+  let url =
+      openrss +
+      r +
+      "/" +
+      (id ? "comments/" + id + "/" + slug + "/" : sorts[sort]),
+    res;
+  // A name typed in another case is redirected once to the real one.
+  for (let hop = 0; hop < 3; hop++) {
+    res = await fetch(url, {
+      headers: {
+        Accept: "application/atom+xml, application/rss+xml, application/xml",
+        "User-Agent": "AtomReader/2.0 (personal feed reader)",
+      },
+      redirect: "manual",
+      // Cloudflare keeps each copy for as long as Open RSS says it is current.
+      cf: { cacheEverything: true },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (res.status < 301 || res.status > 308) break;
+    url = new URL(res.headers.get("Location"), url).href;
+    if (!url.startsWith(openrss)) return [502, {}];
+  }
+  if (res.status === 429 || res.status === 503)
+    return [429, { wait: seconds(res.headers.get("Retry-After")) || 900 }];
+  if (res.status === 404) return [404, {}];
+  if (!res.ok) return [502, {}];
+  const xml = await res.text();
+  if (xml.length > 1000000) return [502, {}];
+  const age = /max-age=(\d+)/.exec(res.headers.get("Cache-Control")),
+    wait = Math.max(
+      0,
+      seconds(age && age[1]) - seconds(res.headers.get("Age")),
+    ),
+    found = thread(xml).filter((e) => e.date);
+  const own =
+    /^https:\/\/www\.reddit\.com\/r\/(\w+)\/comments\/(\w+)\/([^/?#"]*)\/([^?#"]*)$/;
+  const body = id
+    ? {
+        comments: found
+          .filter((e) => (own.exec(e.url) || [])[3] === "comment" && e.text)
+          .slice(0, 30)
+          .map(({ by, date, text }) => ({ by, date, text })),
+      }
+    : {
+        posts: found
+          .filter((e) => (own.exec(e.url) || [])[4] === "" && e.title)
+          .slice(0, 20)
+          .map(({ url, ...e }) => {
+            const [, r, id, slug] = own.exec(url);
+            return { id, slug, r, ...e };
+          }),
+      };
+  return [
+    200,
+    {
+      ...body,
+      wait,
+      ...(!found.length && xml.includes("<generating>") && { preparing: true }),
+    },
+  ];
+}
 const csp =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'self' https://www.tiktok.com https://www.instagram.com https://platform.twitter.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 export default {
@@ -192,6 +321,12 @@ export default {
       } catch (e) {
         return send("Feed unavailable", "text/plain", 502);
       }
+    }
+    if (p === "/reddit") {
+      if (!env.NEWS_KEY || req.headers.get("X-Atom-Key") !== env.NEWS_KEY)
+        return send("Private", "text/plain", 403);
+      const [status, body] = await reddit(params).catch(() => [502, {}]);
+      return send(JSON.stringify(body), "application/json", status);
     }
     if (p === "/feeds") {
       if (!env.NEWS_KEY || req.headers.get("X-Atom-Key") !== env.NEWS_KEY)

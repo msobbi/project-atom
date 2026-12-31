@@ -26,7 +26,7 @@ const stories = (i, n = 16) =>
 // feeds(ids, call) returns {id: items|null}, or a promise that never settles.
 async function atom(
   t,
-  { store = {}, feeds, social = "<p>stub</p>", at = "13:42:00" } = {},
+  { store = {}, feeds, reddit, social = "<p>stub</p>", at = "13:42:00" } = {},
 ) {
   const context = await browser.newContext({
     viewport: { width: 1100, height: 660 },
@@ -36,7 +36,7 @@ async function atom(
   });
   t.after(() => context.close());
   const page = await context.newPage(),
-    log = { feeds: [], social: [], errors: [] };
+    log = { feeds: [], reddit: [], social: [], errors: [] };
   page.setDefaultTimeout(6000);
   page.on("pageerror", (e) => log.errors.push(e.message));
   await page.clock.install({ time: new Date("2026-12-30T" + at + "+11:00") });
@@ -58,6 +58,12 @@ async function atom(
       return route
         .fulfill({ json: url.pathname === "/feed" ? body[ids[0]] : body })
         .catch(() => {});
+    }
+    if (url.pathname === "/reddit" && reddit) {
+      const q = Object.fromEntries(url.searchParams);
+      log.reddit.push(q);
+      const { status = 200, ...json } = await reddit(q, log.reddit.length);
+      return route.fulfill({ status, json }).catch(() => {});
     }
     const r = await worker.fetch(new Request(url), {});
     return route.fulfill({
@@ -765,9 +771,10 @@ test("several accounts can be added at once", async (t) => {
 test("Reddit starts with five communities", async (t) => {
   const { page, go, log } = await atom(t);
   await go("reddit");
+  await page.click('[data-act="library"]');
   const text = await page.innerText("#queue");
   for (const name of ["soccer", "apple", "psg", "movies", "teslaaustralia"])
-    assert.ok(text.includes("r/" + name), name);
+    assert.ok(text.toLowerCase().includes("r/" + name), name);
   assert.equal(log.social.length, 0);
 });
 test("personal news topics load only when opened", async (t) => {
@@ -826,4 +833,290 @@ test("the clock is right as soon as the screen wakes", async (t) => {
   await page.clock.runFor(305000);
   await hide(false);
   assert.equal(await face(page), "1:47 pm");
+});
+
+// Reddit posts as the Worker returns them.
+const post = (r, k, more) => ({
+  id: r.slice(0, 3) + k,
+  slug: "a_post",
+  r,
+  title: r + " post " + k,
+  by: "u/someone",
+  date: Date.parse("2026-12-30T00:00:00Z") - k * 3600000,
+  text: "Body of " + r + " " + k,
+  ...more,
+});
+const posts = (r, n = 5, more) =>
+  Array.from({ length: n }, (_, k) => post(r, k, more));
+const unlocked = { key: JSON.stringify(KEY) };
+const two = {
+  ...unlocked,
+  ...list(
+    "reddit",
+    "https://www.reddit.com/r/soccer/",
+    "https://www.reddit.com/r/apple/",
+  ),
+};
+const ready = (page) =>
+  page.waitForFunction(() =>
+    /^(Updated|Showing)/.test(document.querySelector("#info")?.textContent),
+  );
+// Requests are spaced out, so the clock has to move for the next to start.
+const settle = async (page, log, n) => {
+  for (let i = 0; i < 40 && log.reddit.length < n; i++) {
+    await page.clock.runFor(500);
+    await page.waitForTimeout(10);
+  }
+  assert.equal(log.reddit.length, n);
+  await ready(page);
+};
+const titles = (page) => page.locator("#posts .entry b").allInnerTexts();
+test("Reddit opens on one feed mixed from every community", async (t) => {
+  const { page, go, act, log } = await atom(t, {
+    store: two,
+    reddit: (q) => ({ posts: posts(q.r), wait: 9000 }),
+  });
+  await go("reddit");
+  await settle(page, log, 2);
+  assert.deepEqual(log.reddit, [
+    { r: "soccer", sort: "hot" },
+    { r: "apple", sort: "hot" },
+  ]);
+  assert.deepEqual((await titles(page)).slice(0, 4), [
+    "soccer post 0",
+    "apple post 0",
+    "soccer post 1",
+    "apple post 1",
+  ]);
+  await act("tab:apple");
+  assert.ok((await titles(page)).every((s) => s.startsWith("apple")));
+  // A current copy is never asked for twice.
+  assert.equal(log.reddit.length, 2);
+  assert.equal(log.social.length, 0);
+  assert.deepEqual(log.errors, []);
+});
+test("Reddit spaces its requests and waits for the stated expiry", async (t) => {
+  const { page, go, act, log } = await atom(t, {
+    store: two,
+    reddit: (q) => ({ posts: posts(q.r), wait: 9000 }),
+  });
+  await go("reddit");
+  await page.waitForSelector("#posts .entry");
+  await page.waitForTimeout(150);
+  assert.equal(log.reddit.length, 1);
+  await settle(page, log, 2);
+  await act("refresh");
+  await go("home");
+  await go("reddit");
+  await page.clock.runFor(5000);
+  await page.waitForTimeout(100);
+  assert.equal(log.reddit.length, 2);
+  await page.clock.runFor(9000000);
+  await act("refresh");
+  await settle(page, log, 4);
+});
+test("a Reddit post opens inside Atom with its photo, text and comments", async (t) => {
+  const image = "https://preview.redd.it/a.jpeg?s=1";
+  const { page, go, act, log } = await atom(t, {
+    store: two,
+    reddit: (q) =>
+      q.id
+        ? {
+            comments: [
+              { by: "u/other", date: 1, text: "<b>Nice</b>\nSecond line" },
+            ],
+            wait: 9000,
+          }
+        : {
+            posts: posts(q.r, 3, { image, out: "https://example.com/story" }),
+            wait: 9000,
+          },
+  });
+  await go("reddit");
+  await settle(page, log, 2);
+  assert.equal(log.social.length, 0, "photos wait until a post is opened");
+  await act("open:1");
+  assert.match(
+    await page.innerText("#post"),
+    /apple post 0[\s\S]*Body of apple 0/,
+  );
+  assert.equal(await page.locator("#post img").getAttribute("src"), image);
+  assert.equal(
+    await page.locator('#post a:text("Article")').getAttribute("href"),
+    "https://example.com/story",
+  );
+  assert.equal(
+    await page.locator('#post a:text("Reddit")').getAttribute("href"),
+    "https://www.reddit.com/r/apple/comments/app0/a_post/",
+  );
+  assert.equal(log.reddit.length, 2, "comments load only when asked for");
+  await act("comments");
+  await page.clock.runFor(2000);
+  await page.waitForFunction(() =>
+    /Nice/.test(document.querySelector("#comments").textContent),
+  );
+  assert.deepEqual(log.reddit[2], { r: "apple", id: "app0", slug: "a_post" });
+  assert.match(await page.innerText("#comments"), /<b>Nice<\/b>/);
+  await act("back");
+  assert.equal(await page.locator("#post img").count(), 0);
+  assert.equal((await titles(page)).length, 6);
+  assert.deepEqual(log.errors, []);
+});
+test("a missing Reddit photo is explained, not left broken", async (t) => {
+  const { page, go, act, log } = await atom(t, {
+    store: two,
+    reddit: (q) => ({
+      posts: posts(q.r, 1, { image: "https://i.redd.it/gone.jpeg" }),
+      wait: 9000,
+    }),
+  });
+  await go("reddit");
+  await settle(page, log, 2);
+  await act("open:0");
+  await page.waitForFunction(() =>
+    /Photo unavailable/.test(document.querySelector("#post").textContent),
+  );
+  assert.equal(await page.locator("#post img").count(), 0);
+});
+test("Reddit keeps showing saved posts when its feed service fails", async (t) => {
+  let down = false;
+  const { page, go, act, log, context, info } = await atom(t, {
+    store: two,
+    reddit: (q) => (down ? { status: 502 } : { posts: posts(q.r), wait: 60 }),
+  });
+  await go("reddit");
+  await settle(page, log, 2);
+  down = true;
+  await page.clock.runFor(120000);
+  await act("refresh");
+  await settle(page, log, 4);
+  assert.match(await info(), /saved posts/i);
+  assert.equal((await titles(page)).length, 10);
+  await context.setOffline(true);
+  await act("refresh");
+  assert.match(await info(), /^Offline/);
+  assert.equal((await titles(page)).length, 10);
+});
+test("Reddit stops asking when told to slow down", async (t) => {
+  const { page, go, act, log, info } = await atom(t, {
+    store: two,
+    reddit: () => ({ status: 429, wait: 300 }),
+  });
+  await go("reddit");
+  await page.waitForFunction(() =>
+    /busy/.test(document.querySelector("#info").textContent),
+  );
+  await act("refresh");
+  await page.clock.runFor(200000);
+  await page.waitForTimeout(100);
+  assert.equal(log.reddit.length, 1);
+  assert.match(await info(), /busy/);
+  await page.clock.runFor(110000);
+  await act("refresh");
+  await page.waitForTimeout(100);
+  assert.equal(log.reddit.length, 2);
+});
+test("a community being prepared is tried again a few times only", async (t) => {
+  let after = 1;
+  const { page, go, log } = await atom(t, {
+    store: { ...unlocked, ...list("reddit", "https://www.reddit.com/r/psg/") },
+    reddit: (q, n) =>
+      n > after
+        ? { posts: posts(q.r), wait: 9000 }
+        : { posts: [], wait: 4, preparing: true },
+  });
+  await go("reddit");
+  await settle(page, log, 2);
+  assert.equal((await titles(page)).length, 5);
+  after = 99;
+  await page.clock.runFor(9100000);
+  await page.click('[data-act="refresh"]');
+  for (let i = 0; i < 30; i++) {
+    await page.clock.runFor(2000);
+    await page.waitForTimeout(5);
+  }
+  assert.ok(log.reddit.length <= 8, String(log.reddit.length));
+  assert.equal((await titles(page)).length, 5, "saved posts stay");
+});
+test("Reddit asks for the access code, and communities still open without it", async (t) => {
+  const { page, go, act, log } = await atom(t, {
+    reddit: () => ({ status: 403 }),
+  });
+  await go("reddit");
+  assert.ok(await page.locator("#access input").isVisible());
+  assert.equal(log.reddit.length, 0);
+  await page.fill("#access input", "wrong");
+  await page.click("#access button");
+  await page.waitForFunction(() =>
+    /access code/.test(document.querySelector("#info").textContent),
+  );
+  assert.equal(log.reddit.length, 1);
+  assert.ok(await page.locator("#access input").isVisible());
+  await act("library");
+  assert.equal(await page.locator("#queue .entry").count(), 5);
+});
+test("adding and removing communities changes the Reddit feed", async (t) => {
+  const { page, go, act, log } = await atom(t, {
+    store: two,
+    reddit: (q) => ({ posts: posts(q.r), wait: 9000 }),
+  });
+  await go("reddit");
+  await settle(page, log, 2);
+  await act("library");
+  await act("remove0");
+  await page.fill("#add input", "r/movies");
+  await page.click("#add button");
+  await act("feed");
+  await settle(page, log, 3);
+  assert.equal(log.reddit[2].r, "movies");
+  const seen = await titles(page);
+  assert.ok(seen.some((s) => s.startsWith("movies")));
+  assert.ok(!seen.some((s) => s.startsWith("soccer")));
+});
+test("Reddit pages stay bounded, and Data Saver waits to be asked", async (t) => {
+  const { page, go, act, log } = await atom(t, {
+    store: { ...two, mode: JSON.stringify("Data Saver") },
+    reddit: (q) => ({
+      posts: posts(q.r, 20, { image: "https://i.redd.it/a.jpeg" }),
+      wait: 9000,
+    }),
+  });
+  await go("reddit");
+  await page.clock.runFor(5000);
+  assert.equal(log.reddit.length, 0);
+  await act("refresh");
+  await settle(page, log, 2);
+  assert.equal((await titles(page)).length, 8);
+  const first = (await titles(page))[0];
+  await act("more");
+  assert.equal((await titles(page)).length, 8);
+  assert.notEqual((await titles(page))[0], first);
+  await act("prev");
+  assert.equal((await titles(page))[0], first);
+  await act("open:0");
+  assert.equal(await page.locator("#post img").count(), 0);
+  await act("photo");
+  assert.equal(await page.locator("#post img").count(), 1);
+});
+test("leaving Reddit stops its requests", async (t) => {
+  const { page, go, log } = await atom(t, {
+    store: two,
+    reddit: (q) => ({ posts: posts(q.r), wait: 9000 }),
+  });
+  await go("reddit");
+  await page.waitForSelector("#posts .entry");
+  await go("home");
+  await page.clock.runFor(20000);
+  await page.waitForTimeout(100);
+  assert.equal(log.reddit.length, 1);
+  assert.deepEqual(log.errors, []);
+});
+
+test("a Reddit reader that cannot load leaves the library working", async (t) => {
+  const { page, go, log } = await atom(t, { store: two });
+  await page.route("**/reddit.js", (route) => route.abort());
+  await go("reddit");
+  await page.waitForSelector("#queue .entry");
+  assert.equal(await page.locator("#queue .entry").count(), 2);
+  assert.deepEqual(log.errors, []);
 });

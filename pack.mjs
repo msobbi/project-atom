@@ -1,14 +1,19 @@
 import fs from "node:fs";
 import { buildSync, transformSync } from "esbuild";
 import { createHash } from "node:crypto";
-const js = buildSync({
-  entryPoints: ["public/atom.js"],
-  target: "chrome80",
-  minify: true,
-  bundle: true,
-  write: false,
-  format: "iife",
-}).outputFiles[0].text;
+const bundle = (file, format) =>
+  buildSync({
+    entryPoints: ["public/" + file],
+    target: "chrome80",
+    minify: true,
+    bundle: true,
+    write: false,
+    format,
+    external: ["/reddit.js"],
+  }).outputFiles[0].text;
+const js = bundle("atom.js", "iife"),
+  // Fetched when Reddit is first opened, so the launcher stays small.
+  reddit = bundle("reddit.js", "esm");
 const css = transformSync(fs.readFileSync("public/atom.css", "utf8"), {
   loader: "css",
   minify: true,
@@ -32,10 +37,12 @@ const packed = fs
   .readFileSync("worker.mjs", "utf8")
   .replace(
     "script-src 'self'",
-    "script-src 'sha256-" + hash + "'; img-src 'self' data:",
+    "script-src 'sha256-" +
+      hash +
+      "' 'self'; img-src 'self' data: https://preview.redd.it https://external-preview.redd.it https://i.redd.it",
   )
   .replace(/\/\*PACK\*\/\s*\{\}/, () =>
-    JSON.stringify({ "/index.html": html }),
+    JSON.stringify({ "/index.html": html, "/reddit.js": reddit }),
   );
 // Identifies page and headers together, so any change invalidates the copy.
 const build = createHash("sha256").update(packed).digest("base64url");

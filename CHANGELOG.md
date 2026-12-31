@@ -23,6 +23,7 @@ The home screen has one visible change: the clock is 12-hour with a small am/pm 
 - Instagram and X reopen where they were left.
 - Library: paste several accounts or links at once, separated by spaces or commas.
 - Reddit: starts with r/soccer, r/apple, r/psg, r/movies and r/teslaaustralia.
+- Reddit: communities can now be read inside Atom. One mixed feed, a tab for each community, Hot, New and Top today, post text, photos and comments, with no Reddit sign-in. Public posts through Open RSS, usually refreshed about once a day. It uses the same private code as News. The saved library is one tap away under Communities.
 - News: Soccer, PSG, Apple, Movies and Tesla sections, fetched only when opened. These are news sites, not Reddit posts.
 - News: opens on Today with Breaking & latest, Melbourne, Sydney and Technology. New sources: ABC News, The Age, The Sydney Morning Herald, Ars Technica, TechCrunch, 9to5Mac and WIRED. City sections lead with stories that name the city. Only the feeds behind the current view are fetched.
 - X: public posts now show their real content. The viewer frames X's own embed document on X's origin, sandboxed. Open on X remains.
