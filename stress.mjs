@@ -39,13 +39,13 @@ try {
   }
   let times = [];
   for (let i = 0; i < 100; i++) {
-    let name = ["tiktok", "instagram", "x", "reddit", "news"][i % 5];
+    let name = ["tiktok", "sports", "x", "reddit", "news"][i % 5];
     let elapsed = await page.evaluate(async (n) => {
       let t = performance.now();
       document.querySelector('.apps a[href="#' + n + '"]').click();
       while (
         !document.querySelector(
-          { news: "#stories", reddit: "#posts" }[n] || "#add",
+          { news: "#stories", reddit: "#posts", sports: "#view" }[n] || "#add",
         )
       )
         await new Promise(requestAnimationFrame);

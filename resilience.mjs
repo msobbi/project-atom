@@ -26,7 +26,14 @@ const stories = (i, n = 16) =>
 // feeds(ids, call) returns {id: items|null}, or a promise that never settles.
 async function atom(
   t,
-  { store = {}, feeds, reddit, social = "<p>stub</p>", at = "13:42:00" } = {},
+  {
+    store = {},
+    feeds,
+    reddit,
+    sports,
+    social = "<p>stub</p>",
+    at = "13:42:00",
+  } = {},
 ) {
   const context = await browser.newContext({
     viewport: { width: 1100, height: 660 },
@@ -36,7 +43,7 @@ async function atom(
   });
   t.after(() => context.close());
   const page = await context.newPage(),
-    log = { feeds: [], reddit: [], social: [], errors: [] };
+    log = { feeds: [], reddit: [], sports: [], social: [], errors: [] };
   page.setDefaultTimeout(6000);
   page.on("pageerror", (e) => log.errors.push(e.message));
   await page.clock.install({ time: new Date("2026-12-30T" + at + "+11:00") });
@@ -63,6 +70,12 @@ async function atom(
       const q = Object.fromEntries(url.searchParams);
       log.reddit.push(q);
       const { status = 200, ...json } = await reddit(q, log.reddit.length);
+      return route.fulfill({ status, json }).catch(() => {});
+    }
+    if (url.pathname === "/sports" && sports) {
+      const q = Object.fromEntries(url.searchParams);
+      log.sports.push(q);
+      const { status = 200, ...json } = await sports(q, log.sports.length);
       return route.fulfill({ status, json }).catch(() => {});
     }
     const r = await worker.fetch(new Request(url), {});
@@ -242,12 +255,28 @@ test("News pages stay bounded and usable offline", async (t) => {
   assert.equal(await page.locator("#stories .line").count(), 11);
   assert.deepEqual(log.errors, []);
 });
+test("every quick flick counts, even while the next video waits to load", async (t) => {
+  const { page, go } = await atom(t, { store: list("tiktok", ...tiktoks) });
+  await go("tiktok");
+  await page.waitForSelector("#player iframe");
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+  let who = await page.innerText("#who");
+  for (let i = 0; i < 6; i++) {
+    await swipe(page);
+    const next = await page.innerText("#who");
+    assert.notEqual(next, who, "flick " + (i + 1) + " was ignored");
+    who = next;
+    await page.clock.runFor(100);
+  }
+});
 test("rapid swipes load only the video you stop on", async (t) => {
   const { page, log, go } = await atom(t, {
     store: list("tiktok", ...tiktoks),
   });
   await go("tiktok");
   await page.waitForSelector("#cover");
+  // Only the clock below moves time, so a busy computer cannot slow the swipes.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
   for (let i = 0; i < 7; i++) {
     await swipe(page);
     await page.clock.runFor(100);
@@ -535,7 +564,7 @@ test("full or damaged storage does not break any screen", async (t) => {
   });
   for (const s of [
     "tiktok",
-    "instagram",
+    "sports",
     "x",
     "reddit",
     "news",
@@ -755,19 +784,19 @@ test("a busy TikTok is explained and never retried by itself", async (t) => {
   await page.clock.runFor(5000);
   assert.equal(log.social.length, 1);
 });
-test("Instagram reopens where it was left", async (t) => {
-  const { page, go, act } = await atom(t);
-  await go("instagram");
+test("X reopens where it was left", async (t) => {
+  const { page, go, act } = await atom(t, {
+    store: list("x", ...[1, 2, 3, 4].map((n) => "https://x.com/a/status/" + n)),
+  });
+  await go("x");
   await act("next");
   await go("home");
-  await go("instagram");
+  await go("x");
   assert.match(await page.innerText("aside small"), /· 2 \/ 4/);
 });
 test("several accounts can be added at once", async (t) => {
-  const { page, go, act } = await atom(t, {
-    store: { "list.instagram": "[]" },
-  });
-  await go("instagram");
+  const { page, go } = await atom(t, { store: { "list.x": "[]" } });
+  await go("x");
   await page.fill("#add input", "@one, two\nthree  bad/link/here");
   await page.click("#add button");
   assert.equal(await page.locator("#queue .entry").count(), 3);
@@ -885,8 +914,8 @@ test("Reddit opens on one feed mixed from every community", async (t) => {
   await go("reddit");
   await settle(page, log, 2);
   assert.deepEqual(log.reddit, [
-    { r: "soccer", sort: "hot" },
-    { r: "apple", sort: "hot" },
+    { r: "soccer", sort: "top" },
+    { r: "apple", sort: "top" },
   ]);
   assert.deepEqual((await titles(page)).slice(0, 4), [
     "soccer post 0",
@@ -1010,13 +1039,13 @@ test("Reddit stops asking when told to slow down", async (t) => {
   });
   await go("reddit");
   await page.waitForFunction(() =>
-    /busy/.test(document.querySelector("#info").textContent),
+    /not answering/.test(document.querySelector("#info").textContent),
   );
   await act("refresh");
   await page.clock.runFor(200000);
   await page.waitForTimeout(100);
   assert.equal(log.reddit.length, 1);
-  assert.match(await info(), /busy/);
+  assert.match(await info(), /not answering/);
   await page.clock.runFor(110000);
   await act("refresh");
   await page.waitForTimeout(100);
@@ -1205,4 +1234,860 @@ test("closing the News options clears a search", async (t) => {
   assert.equal(await count(), 0);
   await act("wide");
   assert.equal(await count(), full);
+});
+test("Reddit remembers when it was asked to wait, even after a reload", async (t) => {
+  const { page, go, act, log, info } = await atom(t, {
+    store: two,
+    reddit: () => ({ status: 429, wait: 3600 }),
+  });
+  await go("reddit");
+  const waiting = () =>
+    page.waitForFunction(() =>
+      /after \d+:\d\d\s?[ap]m/i.test(
+        document.querySelector("#info")?.textContent,
+      ),
+    );
+  await waiting();
+  await page.reload();
+  await waiting();
+  await act("refresh");
+  await page.waitForTimeout(100);
+  assert.equal(log.reddit.length, 1, "asked again during the wait");
+  await page.clock.runFor(3601000);
+  await act("refresh");
+  await page.waitForTimeout(100);
+  assert.equal(log.reddit.length, 2);
+  assert.match(await info(), /not answering/);
+});
+test("Reddit passes on its feed number and leaves a resting provider alone", async (t) => {
+  const { page, go, act, log } = await atom(t, {
+    store: { ...unlocked, ...list("reddit", "https://www.reddit.com/r/psg/") },
+    reddit: (q, n) =>
+      n === 1
+        ? {
+            posts: posts(q.r),
+            wait: 1800,
+            by: "NewsBlur",
+            feed: 42,
+            newest: true,
+            holds: { "Open RSS": 7200 },
+          }
+        : { posts: posts(q.r), wait: 1800, by: "NewsBlur", feed: 42 },
+  });
+  await go("reddit");
+  await settle(page, log, 1);
+  // There are no votes here, so Hot and Top would be false choices.
+  await act("wide");
+  assert.equal(await page.locator('[data-act="sort:hot"]').count(), 0);
+  assert.match(await page.innerText("#options"), /NewsBlur/);
+  await act("wide");
+  await act("open:0");
+  assert.match(await page.innerText(".story"), /via NewsBlur/);
+  await act("back");
+  await page.reload();
+  await page.clock.runFor(1801000);
+  await act("refresh");
+  await settle(page, log, 2);
+  assert.equal(log.reddit[1].feed, "42");
+  assert.equal(log.reddit[1].no, "Open RSS");
+  await page.clock.runFor(7200000);
+  await act("refresh");
+  await settle(page, log, 3);
+  assert.equal(log.reddit[2].no, undefined);
+});
+test("saved Reddit posts say when they were last updated", async (t) => {
+  let down = false;
+  const { page, go, act, log, context, info } = await atom(t, {
+    at: "13:42:00",
+    store: { ...unlocked, ...list("reddit", "https://www.reddit.com/r/psg/") },
+    reddit: (q) =>
+      down
+        ? { status: 502, signedOut: true }
+        : { posts: posts(q.r), wait: 60, by: "NewsBlur" },
+  });
+  await go("reddit");
+  await settle(page, log, 1);
+  assert.equal(await page.locator("#info").isVisible(), false);
+  down = true;
+  await page.clock.runFor(3600000);
+  await act("refresh");
+  await settle(page, log, 2);
+  assert.match(await info(), /saved posts, last updated 1:42\spm/i);
+  assert.match(await info(), /connect NewsBlur again/i);
+  // A failed try must not make old posts look new.
+  await page.clock.runFor(3600000);
+  await act("refresh");
+  await settle(page, log, 3);
+  assert.match(await info(), /saved posts, last updated 1:42\spm/i);
+  await context.setOffline(true);
+  await act("refresh");
+  assert.match(await info(), /^Offline.*last updated 1:42\spm/i);
+  await page.clock.runFor(86400000);
+  await act("refresh");
+  assert.match(await info(), /last updated 30 Dec, 1:42\spm/i);
+});
+test("a wait kept by the earlier version holds Open RSS only", async (t) => {
+  const until = Date.parse("2026-12-30T13:42:00+11:00") + 3600000;
+  const { page, go, log } = await atom(t, {
+    store: {
+      ...unlocked,
+      ...list("reddit", "https://www.reddit.com/r/psg/"),
+      "reddit.hold": JSON.stringify(until),
+    },
+    reddit: (q) => ({ posts: posts(q.r), wait: 1800, by: "NewsBlur" }),
+  });
+  await go("reddit");
+  await settle(page, log, 1);
+  assert.equal(log.reddit[0].no, "Open RSS");
+  assert.ok((await titles(page)).length);
+});
+test("the mixed Reddit feed is today's posts, and New is one tap away", async (t) => {
+  const { page, go, act, log } = await atom(t, {
+    store: two,
+    reddit: (q) => ({
+      posts: posts(q.r, 4).map((p, i) => ({
+        ...p,
+        date: Date.parse("2026-12-30T13:00:00+11:00") - i * 10 * 3600000,
+      })),
+      wait: 1800,
+      by: "NewsBlur",
+      feed: q.r === "soccer" ? 1 : 2,
+      newest: true,
+    }),
+  });
+  await go("reddit");
+  await settle(page, log, 2);
+  assert.equal(log.reddit[0].sort, "top");
+  // One of the four posts in each community is older than a day.
+  assert.equal((await titles(page)).length, 6);
+  await act("tab:soccer");
+  assert.equal((await titles(page)).length, 4);
+  await act("wide");
+  assert.deepEqual(await page.locator('[data-act^="sort:"]').allInnerTexts(), [
+    "Today",
+    "New",
+  ]);
+  await act("wide");
+  await act("tab:");
+  await act("sort:new");
+  await settle(page, log, 4);
+  assert.equal(log.reddit[2].feed, "1", "looked the feed up again");
+  assert.equal((await titles(page)).length, 8);
+  // Nothing from today: older posts are better than an empty page.
+  await act("sort:top");
+  await page.clock.runFor(3 * 86400000);
+  await act("tab:");
+  assert.ok((await titles(page)).length > 0);
+});
+
+// Sports: scores come from SportScore through the Worker, already trimmed.
+const psg = "paris-saint-germain";
+const at = (iso) => Date.parse(iso);
+const game = (more = {}) => ({
+  id: "lens1",
+  h: "RC Lens",
+  a: "Paris Saint Germain",
+  hk: "rc-lens",
+  ak: psg,
+  s: "upcoming",
+  t: "Not started",
+  at: at("2026-12-30T19:45:00Z"),
+  c: "french-ligue-1",
+  cn: "French Ligue 1",
+  ...more,
+});
+const club = (more = {}) => ({
+  name: "Paris Saint Germain",
+  country: "France",
+  matches: [
+    game({ at: at("2027-01-03T19:45:00Z") }),
+    game({
+      id: "old1",
+      h: "Marseille",
+      hk: "marseille",
+      s: "finished",
+      t: "Finished",
+      hs: "1",
+      as: "2",
+      at: at("2026-12-20T18:45:00Z"),
+    }),
+  ],
+  squad: [{ n: "Lucas Chevalier", p: "Goalkeeper" }],
+  ...more,
+});
+const eleven = (side) =>
+  ["G", "D", "D", "D", "D", "M", "M", "M", "F", "F", "F"].map((p, i) => ({
+    n: side + " Player" + i,
+    no: i + 1,
+    p,
+    ...(i === 3 && { c: true }),
+  }));
+const detail = (more = {}) => ({
+  ...game({ s: "finished", t: "Finished", hs: "1", as: "2" }),
+  round: "Round 15",
+  venue: "Stade Bollaert-Delelis, Lens",
+  referee: "A Referee",
+  ht: "0–1",
+  events: [
+    { m: 12, k: "Goal", side: "away", n: "Ferrán Torres", sc: "0–1" },
+    { m: 60, k: "Substitution", side: "home", in: "New Man", out: "Old Man" },
+    { m: 71, k: "Yellow card", side: "home", n: "Some One" },
+  ],
+  stats: [{ l: "Ball Possession", h: "44%", a: "56%", p: 44 }],
+  lineups: {
+    h: { f: "4-3-3", xi: eleven("Lens"), subs: [{ n: "Bench One", no: 20 }] },
+    a: { f: "4-3-3", xi: eleven("Paris"), subs: [] },
+    sure: true,
+  },
+  ...more,
+});
+const answers =
+  (over = {}) =>
+  (q) => {
+    for (const k in over) if (k in q) return over[k](q);
+    if ("day" in q) return { matches: [] };
+    if ("live" in q) return { matches: [] };
+    if ("team" in q)
+      return club(
+        q.team === psg
+          ? {}
+          : { name: q.team === "rc-lens" ? "RC Lens" : "Liverpool" },
+      );
+    if ("match" in q) return detail();
+    if ("table" in q)
+      return {
+        name: "French Ligue 1",
+        groups: [
+          {
+            g: "",
+            rows: [
+              {
+                n: 1,
+                t: "Paris Saint Germain",
+                k: psg,
+                p: 14,
+                w: 11,
+                d: 2,
+                l: 1,
+                gd: 19,
+                pts: 35,
+                f: "WWWWW",
+                z: "Champions League",
+              },
+              {
+                n: 2,
+                t: "RC Lens",
+                k: "rc-lens",
+                p: 14,
+                w: 9,
+                d: 2,
+                l: 3,
+                gd: 9,
+                pts: 29,
+                f: "WLWWD",
+                z: "",
+              },
+            ],
+          },
+        ],
+      };
+    if ("scorers" in q)
+      return {
+        list: [{ n: "Esteban Lepaul", t: "Stade Rennais FC", v: 12, p: 11 }],
+      };
+    if ("h2h" in q)
+      return {
+        one: 16,
+        two: 3,
+        draws: 1,
+        matches: [
+          game({
+            id: "h1",
+            s: "finished",
+            hs: "0",
+            as: "3",
+            at: at("2026-04-01T19:00:00Z"),
+          }),
+        ],
+      };
+    if ("find" in q) return { teams: [{ n: "Liverpool", k: "liverpool" }] };
+    return { status: 400 };
+  };
+const sport = (over, store = {}) => ({
+  store: { ...unlocked, ...store },
+  sports: answers(over),
+});
+test("Sports takes Instagram's place in the dock", async (t) => {
+  const { page, go, log } = await atom(t, sport());
+  assert.deepEqual(await page.locator(".apps a").allInnerTexts(), [
+    "TikTok",
+    "Sports",
+    "X",
+    "Reddit",
+    "News",
+  ]);
+  await page.click(".apps a:nth-child(2)");
+  await page.waitForSelector("body.sports #view .club");
+  assert.ok(!log.social.length, "asked another site");
+  assert.deepEqual(log.errors, []);
+});
+test("Sports pins PSG, in Australian time with am and pm", async (t) => {
+  const { page, go } = await atom(t, sport());
+  await go("sports");
+  await page.waitForSelector(".club");
+  const text = await page.innerText(".club");
+  // 19:45 UTC on 3 January is 6:45 am on the 4th in Sydney.
+  assert.match(text, /RC Lens/);
+  assert.match(text, /Mon,? 4 Jan/);
+  assert.match(text, /6:45\sam/);
+  assert.match(text, /Marseille/);
+});
+test("a day of scores covers the Australian day, not the UTC one", async (t) => {
+  const { page, go, act, log } = await atom(
+    t,
+    sport({
+      day: (q) => ({
+        matches:
+          +q.from === at("2026-12-29T13:00:00Z")
+            ? [game({ at: at("2026-12-29T19:45:00Z") })]
+            : [],
+      }),
+    }),
+  );
+  await go("sports");
+  await page.waitForSelector(".match");
+  const q = log.sports.find((q) => "day" in q);
+  assert.equal(+q.from, at("2026-12-29T13:00:00Z"));
+  assert.equal(+q.to, at("2026-12-30T13:00:00Z"));
+  for (const c of [
+    "uefa-champions-league",
+    "french-ligue-1",
+    "english-premier-league",
+    "spanish-la-liga",
+    "bundesliga",
+    "italian-serie-a",
+    "international-friendly",
+    "afc-asian-cup",
+  ])
+    assert.ok(q.day.split(",").includes(c), c);
+  assert.match(await page.innerText("#view"), /Today/);
+  await act("day:1");
+  await page.waitForFunction(() =>
+    /No matches/.test(document.querySelector("#view").innerText),
+  );
+  assert.equal(
+    +log.sports.filter((q) => "day" in q)[1].from,
+    at("2026-12-30T13:00:00Z"),
+  );
+  assert.match(await page.innerText("#view"), /Tomorrow/);
+});
+test("live scores update while Sports is open and stop when it is left", async (t) => {
+  let score = "0";
+  const now = {
+    s: "live",
+    t: "1st half",
+    min: "20",
+    hs: "0",
+    as: "0",
+    at: at("2026-12-30T02:20:00Z"),
+  };
+  const { page, go, log } = await atom(
+    t,
+    sport({
+      day: () => ({ matches: [game(now)] }),
+      live: () => ({ matches: [game({ ...now, as: score, min: "31" })] }),
+    }),
+  );
+  await go("sports");
+  await page.waitForSelector("#day .match");
+  const polls = () => log.sports.filter((q) => "live" in q).length;
+  score = "1";
+  await page.clock.runFor(61000);
+  await page.waitForFunction(
+    () =>
+      /31/.test(document.querySelector("#day .match").innerText) &&
+      /1/.test(document.querySelector("#day .match .score").innerText),
+  );
+  const seen = polls();
+  assert.ok(seen >= 1 && seen <= 2, seen + " polls in a minute");
+  await go("home");
+  await page.clock.runFor(300000);
+  assert.equal(polls(), seen, "kept asking after leaving");
+  await go("sports");
+  await page.waitForSelector("#day .match");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", {
+      value: true,
+      configurable: true,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const before = polls();
+  await page.clock.runFor(300000);
+  assert.equal(polls(), before, "kept asking while hidden");
+});
+test("a day with nothing on does not poll", async (t) => {
+  const { page, go, log } = await atom(t, sport());
+  await go("sports");
+  await page.waitForSelector(".club");
+  const before = log.sports.length;
+  await page.clock.runFor(600000);
+  assert.equal(log.sports.length, before);
+});
+test("the match centre shows events, statistics and line-ups", async (t) => {
+  const { page, go, act, log } = await atom(
+    t,
+    sport({
+      day: () => ({
+        matches: [game({ s: "finished", t: "Finished", hs: "1", as: "2" })],
+      }),
+    }),
+  );
+  await go("sports");
+  await page.click(".match");
+  await page.waitForSelector(".event");
+  let text = await page.innerText("#view");
+  for (const part of [
+    /Ferrán Torres/,
+    /0–1/,
+    /New Man/,
+    /Old Man/,
+    /Yellow card/,
+    /Possession/i,
+    /44%/,
+    /56%/,
+    /Round 15/,
+    /Stade Bollaert/,
+    /A Referee/,
+  ])
+    assert.match(text, part);
+  await act("part:lineups");
+  assert.equal(await page.locator(".pitch .man").count(), 22);
+  text = await page.innerText("#view");
+  assert.match(text, /4-3-3/);
+  assert.match(text, /Bench One/);
+  // Each line is SportScore's. The exact spot is not known, and that is said.
+  assert.match(text, /exact spot/);
+  const x = await page
+    .locator(".pitch .man")
+    .evaluateAll((all) =>
+      all.map((m) => Math.round(m.getBoundingClientRect().left)),
+    );
+  assert.ok(
+    x[0] < x[1] && x[1] < x[5] && x[5] < x[8] && x[8] < x[11 + 8],
+    x.join(),
+  );
+  await act("part:h2h");
+  await page.waitForSelector(".match");
+  assert.match(await page.innerText("#view"), /16/);
+  assert.equal(log.sports.filter((q) => "h2h" in q).length, 1);
+  await act("back");
+  await page.waitForSelector(".club");
+  assert.deepEqual(log.errors, []);
+});
+test("on the pitch each name sits under its shirt number", async (t) => {
+  const { page, go, act } = await atom(
+    t,
+    sport({ day: () => ({ matches: [game()] }) }),
+  );
+  await go("sports");
+  await page.click("#day .match");
+  await page.waitForSelector(".event");
+  await act("part:lineups");
+  const tall = await page
+    .locator(".man")
+    .evaluateAll((all) => all.map((m) => m.getBoundingClientRect().height));
+  assert.ok(Math.max(...tall) < 80, tall.join());
+});
+test("SportScore's credit is on screen without scrolling", async (t) => {
+  const { page, go } = await atom(
+    t,
+    sport({
+      day: () => ({
+        matches: Array.from({ length: 20 }, (_, i) => game({ id: "m" + i })),
+      }),
+    }),
+  );
+  await go("sports");
+  await page.waitForSelector(".club");
+  const box = await page.locator(".credit a").boundingBox();
+  assert.ok(
+    box.y + box.height <= page.viewportSize().height && box.height >= 44,
+    JSON.stringify(box),
+  );
+});
+test("missing match details are said, never made up", async (t) => {
+  const { page, go, act } = await atom(
+    t,
+    sport({
+      day: () => ({ matches: [game()] }),
+      match: () =>
+        detail({
+          s: "upcoming",
+          t: "Not started",
+          hs: undefined,
+          as: undefined,
+          ht: "",
+          events: [],
+          stats: [],
+          lineups: null,
+        }),
+    }),
+  );
+  await go("sports");
+  await page.click(".match");
+  await page.waitForFunction(() =>
+    /not started/i.test(document.querySelector("#view").innerText),
+  );
+  assert.doesNotMatch(await page.innerText("#view"), /0\s*–\s*0/);
+  await act("part:lineups");
+  assert.match(await page.innerText("#view"), /No line-ups yet/);
+  assert.equal(await page.locator(".man").count(), 0);
+});
+test("spoiler-free hides every score until it is asked for", async (t) => {
+  const played = game({ s: "finished", t: "Finished", hs: "1", as: "7" });
+  const { page, go, act } = await atom(
+    t,
+    sport({
+      day: () => ({ matches: [played] }),
+      match: () => detail({ hs: "1", as: "7" }),
+    }),
+  );
+  await go("sports");
+  await page.waitForSelector(".match");
+  await act("hide");
+  assert.doesNotMatch(await page.innerText("#view"), /7/);
+  assert.doesNotMatch(await page.innerText(".club"), /1\s*–\s*2/);
+  await page.locator("#day .match").click();
+  await page.waitForSelector('[data-act="reveal"]');
+  assert.doesNotMatch(await page.innerText("#view"), /7|Ferrán/);
+  await act("reveal");
+  assert.match(await page.innerText("#view"), /7/);
+  await page.reload();
+  await page.waitForSelector("#day .match");
+  assert.doesNotMatch(
+    await page.innerText("#day"),
+    /7/,
+    "forgotten after a reload",
+  );
+  await act("tab:tables");
+  assert.match(await page.innerText("#view"), /give away/i);
+  assert.equal(await page.locator("tr").count(), 0);
+});
+test("tables, scorers and clubs", async (t) => {
+  const { page, go, act, log } = await atom(t, sport());
+  await go("sports");
+  await act("tab:tables");
+  await page.waitForSelector("tbody tr");
+  assert.ok(
+    log.sports.some((q) => q.table === "french-ligue-1"),
+    "PSG's league first",
+  );
+  await page.waitForFunction(() =>
+    /Lepaul/.test(document.querySelector("#view").innerText),
+  );
+  assert.match(
+    await page.innerText("tbody tr >> nth=0"),
+    /Paris Saint Germain/,
+  );
+  await page.click('tbody tr >> nth=1 >> [data-act^="team"]');
+  await page.waitForFunction(() =>
+    /Chevalier/.test(document.querySelector("#view").innerText),
+  );
+  assert.equal(log.sports.at(-1).team, "rc-lens");
+  await act("follow");
+  await act("back");
+  await act("tab:clubs");
+  await page.waitForFunction(() =>
+    /RC Lens/.test(document.querySelector("#view").innerText),
+  );
+  await page.fill("#find input", "liver");
+  await page.click("#find button");
+  await page.click('[data-act="team:liverpool"]');
+  await page.waitForSelector('[data-act="follow"]');
+  await page.reload();
+  await act("tab:clubs");
+  assert.match(await page.innerText("#view"), /RC Lens|rc-lens/);
+});
+test("SportScore is credited with a real link on every Sports view", async (t) => {
+  const { page, go, act } = await atom(
+    t,
+    sport({ day: () => ({ matches: [game()] }) }),
+  );
+  await go("sports");
+  await page.waitForSelector(".match");
+  const credit = async () => {
+    const a = page.locator('a[href="https://sportscore.com/"]');
+    assert.equal(await a.count(), 1);
+    assert.equal(await a.innerText(), "Powered by SportScore");
+    assert.ok(await a.isVisible());
+  };
+  await credit();
+  await page.click(".match");
+  await page.waitForSelector(".event");
+  await credit();
+  await act("back");
+  for (const tab of ["tables", "clubs"]) {
+    await act("tab:" + tab);
+    await credit();
+  }
+});
+test("Sports keeps the last scores when offline or told to wait", async (t) => {
+  let down = false;
+  const good = answers({
+    day: () => ({
+      matches: [game({ s: "finished", t: "Finished", hs: "1", as: "2" })],
+    }),
+  });
+  const { page, go, info, log } = await atom(t, {
+    store: unlocked,
+    sports: (q) => (down ? { status: 429, wait: 900 } : good(q)),
+  });
+  await go("sports");
+  await page.waitForSelector("#day .match");
+  down = true;
+  await page.clock.runFor(120000);
+  await page.reload();
+  await page.waitForFunction(() =>
+    /last updated 1:42\spm/i.test(document.querySelector("#info")?.textContent),
+  );
+  assert.equal(await page.locator("#day .match").count(), 1);
+  const asked = log.sports.length;
+  await go("home");
+  await go("sports");
+  await page.clock.runFor(60000);
+  assert.equal(log.sports.length, asked, "asked again during the wait");
+});
+test("a match opens Reddit's discussion and comes back to the match", async (t) => {
+  const post = (r, id, title) => ({
+    id,
+    r,
+    title,
+    by: "u/a",
+    date: at("2026-12-30T01:00:00Z"),
+    slug: "x",
+    text: "Body",
+  });
+  const { page, go, act, log } = await atom(t, {
+    ...sport({ day: () => ({ matches: [game()] }) }),
+    reddit: (q) => ({
+      by: "NewsBlur",
+      wait: 900,
+      posts:
+        q.r === "soccer"
+          ? [
+              post(
+                "soccer",
+                "aa1",
+                "Match Thread: RC Lens vs Paris Saint-Germain",
+              ),
+              post("soccer", "aa2", "Chelsea sign a striker"),
+            ]
+          : [post("psg", "bb1", "PSG squad for Lens")],
+    }),
+  });
+  await go("sports");
+  await page.click(".match");
+  await page.waitForSelector('[data-act="part:talk"]');
+  assert.equal(log.reddit.length, 0, "Reddit asked before it was wanted");
+  await act("part:talk");
+  await page.waitForFunction(() =>
+    /squad for Lens/.test(document.querySelector("#view").innerText),
+  );
+  assert.doesNotMatch(await page.innerText("#view"), /Chelsea/);
+  await page.click(".line >> nth=0");
+  await page.waitForSelector("body.reddit .story");
+  assert.match(await page.innerText(".story"), /Match Thread/);
+  await act("back");
+  await page.waitForSelector("body.sports #view");
+  await page.waitForFunction(() =>
+    /squad for Lens/.test(document.querySelector("#view").innerText),
+  );
+  assert.deepEqual(log.errors, []);
+});
+test("other sports use the same screen", async (t) => {
+  const { page, go, act, log } = await atom(
+    t,
+    sport({
+      day: (q) => ({
+        matches:
+          q.sport === "cricket"
+            ? [
+                game({
+                  id: "",
+                  slug: "sixers-vs-heat",
+                  h: "Sydney Sixers",
+                  a: "Brisbane Heat",
+                  hs: "169/7",
+                  as: "142/6",
+                  s: "finished",
+                  t: "Finished",
+                  r: "Sydney Sixers won by 27 runs",
+                  cn: "Big Bash League",
+                }),
+              ]
+            : [],
+      }),
+    }),
+  );
+  await go("sports");
+  await act("sport:cricket");
+  await page.waitForSelector("#day .match");
+  assert.match(await page.innerText("#day"), /169\/7/);
+  assert.match(await page.innerText("#day"), /won by 27 runs/);
+  assert.equal(
+    await page.locator(".club").count(),
+    0,
+    "a football club under cricket",
+  );
+  await page.reload();
+  await page.waitForSelector("#day .match");
+  assert.equal(log.sports.at(-1).sport, "cricket");
+});
+test("Sports asks for the access code when it has none", async (t) => {
+  const { page, go, log } = await atom(t, { sports: answers() });
+  await go("sports");
+  await page.waitForSelector("#access:not([hidden])");
+  assert.equal(log.sports.length, 0);
+});
+test("another game between the same teams is never shown as this one", async (t) => {
+  const one = {
+    id: "",
+    slug: "a-vs-b",
+    h: "South Africa",
+    a: "India",
+    hs: "179/6",
+    as: "150/9",
+    s: "finished",
+    t: "Finished",
+    cn: "T20 Series",
+  };
+  const { page, go, act } = await atom(
+    t,
+    sport(
+      {
+        day: () => ({
+          matches: [game({ ...one, at: at("2026-12-30T01:00:00Z") })],
+        }),
+        match: () =>
+          detail({
+            ...one,
+            hs: "136/3",
+            as: "134/7",
+            r: "won by 7 wickets",
+            at: at("2026-12-29T01:00:00Z"),
+          }),
+      },
+      { "sports.sport": '"cricket"' },
+    ),
+  );
+  await go("sports");
+  await page.click("#day .match");
+  await page.waitForFunction(() =>
+    /no details for this exact game/.test(
+      document.querySelector("#view").innerText,
+    ),
+  );
+  const text = await page.innerText("#view");
+  assert.match(text, /179\/6/);
+  assert.doesNotMatch(text, /136\/3|7 wickets/);
+});
+// Atom For You
+const only = (...on) => ({ interests: JSON.stringify(on) });
+test("the feed says it is Atom's, and the real For You is one tap away", async (t) => {
+  const { page, go } = await atom(t, { social: player });
+  await go("tiktok");
+  await page.waitForSelector("#player iframe");
+  const text = await page.innerText("aside");
+  assert.match(text, /Atom For You/);
+  assert.match(text, /not TikTok/);
+  assert.equal(
+    await page.locator('aside a[href="https://www.tiktok.com/foryou"]').count(),
+    1,
+  );
+});
+test("signing in to TikTok only ever happens on TikTok", async (t) => {
+  const { page, go, act } = await atom(t);
+  await go("tiktok");
+  await act("close");
+  assert.equal(
+    await page.locator('a[href="https://www.tiktok.com/login/qrcode"]').count(),
+    1,
+  );
+  assert.equal(await page.locator("main input[type=password]").count(), 0);
+});
+test("interests decide what Atom For You plays, and are remembered", async (t) => {
+  const { page, go, act } = await atom(t, {
+    social: player,
+    store: { "list.tiktok": "[]", ...only("Tesla") },
+  });
+  await go("tiktok");
+  await page.waitForSelector("#player iframe");
+  for (let i = 0; i < 5; i++) {
+    assert.equal(await page.innerText("#who"), "@teslaxplored");
+    await swipe(page);
+    await page.clock.runFor(700);
+  }
+  await act("close");
+  await act("like:Tesla");
+  await act("like:PSG");
+  await page.reload();
+  await page.waitForSelector("#player iframe");
+  assert.equal(await page.innerText("#who"), "@psg");
+});
+test("with every interest off, only your own channels play", async (t) => {
+  const { page, go } = await atom(t, {
+    social: player,
+    store: { ...only(), ...list("tiktok", "@sydneyfoodboy") },
+  });
+  await go("tiktok");
+  await page.waitForSelector("#player iframe");
+  for (let i = 0; i < 4; i++) {
+    assert.equal(await page.innerText("#who"), "@sydneyfoodboy");
+    await swipe(page);
+    await page.clock.runFor(700);
+  }
+});
+test("likes and saves stay on this device and can be undone", async (t) => {
+  const { page, go, act } = await atom(t, {
+    social: player,
+    store: { "list.tiktok": "[]", ...only("PSG") },
+  });
+  await go("tiktok");
+  await page.waitForSelector("#player iframe");
+  const src = await page.getAttribute("#player iframe", "src");
+  await act("heart");
+  await act("keep");
+  assert.equal(await page.innerText('[data-act="heart"]'), "Liked");
+  const stored = JSON.parse(
+    await page.evaluate(() => localStorage["atom.taste"]),
+  );
+  assert.equal(stored.likes[0].who, "@psg");
+  await act("heart");
+  assert.equal(await page.innerText('[data-act="heart"]'), "Like");
+  await page.reload();
+  await page.waitForSelector("#player iframe");
+  await act("close");
+  await act("saved");
+  await page.waitForSelector("#player iframe");
+  assert.equal(
+    (await page.getAttribute("#player iframe", "src")).split("?")[0],
+    src.split("?")[0],
+  );
+});
+test("if Atom's picks cannot load, your own videos still play", async (t) => {
+  const { page, go, context } = await atom(t, {
+    social: player,
+    store: list(
+      "tiktok",
+      "https://www.tiktok.com/@a/video/7724966350768353010",
+    ),
+  });
+  await context.route("**/foryou.js", (r) => r.abort());
+  await go("tiktok");
+  await page.waitForSelector("#player iframe");
+  assert.match(
+    await page.getAttribute("#player iframe", "src"),
+    /7724966350768353010/,
+  );
 });

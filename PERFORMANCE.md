@@ -84,3 +84,7 @@ extreme.mjs, single runs on the same machine, RC2 then new: cold load 1472 and 1
 design/check.mjs: News alternates between 0 and 104 differing pixels on untouched RC2 source, at most 3 of 255 levels on rounded corners. Five runs of each build produced the same two renderings. References and checks were not changed.
 
 Not verified: TikTok live playback in this session (rate limited), Worker CPU time for grouped feeds on Cloudflare, and anything on MCU2.
+
+## Sports and Atom For You · 31 December 2026
+
+Desktop Chrome, not the car. First page 18,966 gzip bytes, down from 19,462 before the TikTok lists moved to a file loaded on demand. Sports is 8,688 bytes and loads only when opened. At 6x CPU slowdown with real SportScore answers from disk: first open 239 ms, again 73 ms, taps 18 to 38 ms, scrolling 17 ms median and 29 ms worst, heap 2.7 MB. No requests after leaving. One hundred app visits had a 14 ms median and no growth in documents, nodes or listeners. The 480p and 720p clips dropped 0 of 180 frames.

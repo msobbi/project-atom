@@ -20,7 +20,7 @@ The home screen has one visible change: the clock is 12-hour with a small am/pm 
 - TikTok: the next video waits muted and paused behind the current one, so a swipe starts it in under 0.1 s on a desktop, also at 6x CPU slowdown. Balanced mode only. Performance and Data Saver load one player at a time.
 - TikTok: opens with sound on and keeps it from one video to the next. Safari only allows sound after a touch on the video, so there the status says to tap for sound.
 - TikTok: 14 food, mukbang and tech creators to start with. The library lists creators, and removing one removes it from the feed.
-- Instagram and X reopen where they were left.
+- X reopens where it was left.
 - Library: paste several accounts or links at once, separated by spaces or commas.
 - Reddit: starts with r/soccer, r/apple, r/psg, r/movies and r/teslaaustralia.
 - Reddit: communities can now be read inside Atom. One mixed feed, a tab for each community, Hot, New and Top today, post text, photos and comments, with no Reddit sign-in. Public posts through Open RSS, usually refreshed about once a day. It uses the same private code as News. The saved library is under ••• as Edit communities.
@@ -34,3 +34,12 @@ The home screen has one visible change: the clock is 12-hour with a small am/pm 
 - Startup: an unchanged page revalidates with an ETag instead of downloading again.
 - Diagnostics: network checks stop after 60 seconds on a dead connection.
 - Tests: resilience.mjs (stubbed faults, no provider contact) and x-test.mjs (live).
+- Reddit: NewsBlur is asked first and Open RSS second. Saved posts show when they were last updated. Needs a one-time NewsBlur sign-in on a computer, never in the car.
+- Reddit: opens on today's posts, with photos and stories first. New is behind •••.
+- Reddit: a provider that asks for a wait is left alone until it ends, also after a reload.
+- Sports replaces Instagram. Live scores, fixtures, results, tables, top scorers, line-ups on a pitch, match events and statistics, head to head, club pages and search. Paris Saint-Germain is followed to start with. Scores can be hidden until asked for. Football first, with basketball, cricket and tennis behind •••. Data from SportScore.
+- Sports: a match shows posts about it from r/soccer, and r/psg when PSG plays, through the existing Reddit reader.
+- TikTok: the feed is now called Atom For You, says it is picked by Atom, and can be steered by eight interests, likes and saves kept on the device. The real For You is one tap away on tiktok.com, with TikTok's own scan-with-your-phone sign-in.
+- TikTok: likes and favourites from TikTok's official data export can be added once with tiktok.mjs.
+- TikTok: fixed quick flicks being ignored while the next video was waiting to load.
+- Instagram is removed from the dock, library, security policy and tests. It offered no supported way to show a personal feed. README.md explains the change.

@@ -87,11 +87,6 @@ test("normalise strict social links without share parameters", () => {
     "@someone/video/6718335390845095173",
   );
   assert.equal(
-    item("instagram", "https://www.instagram.com/reel/Abcdefg-1/?igsh=secret")
-      .player,
-    "https://www.instagram.com/reel/Abcdefg-1/embed/",
-  );
-  assert.equal(
     item("reddit", "https://www.reddit.com/r/technology/comments/abcd/topic/")
       .label,
     "topic",
@@ -100,9 +95,9 @@ test("normalise strict social links without share parameters", () => {
     item("x", "https://x.com/who/status/123456?ref=abc").id,
     "123456",
   );
-  for (let app of ["instagram", "x", "reddit", "tiktok"])
+  for (let app of ["x", "reddit", "tiktok"])
     for (let bad of [
-      "https://instagram.com.evil.com/test",
+      "https://tiktok.com.evil.com/test",
       "<img>",
       "javascript:foo",
       "..",
@@ -119,21 +114,6 @@ test("isolate X widgets and reject injected IDs", async () => {
 });
 test("accept the link forms each service actually shares", () => {
   const forms = [
-    [
-      "instagram",
-      "https://www.instagram.com/someone/reel/Abcdefg-1/?igsh=x",
-      "reel/Abcdefg-1/",
-    ],
-    [
-      "instagram",
-      "https://www.instagram.com/someone/p/Abcdefg-1/",
-      "p/Abcdefg-1/",
-    ],
-    [
-      "instagram",
-      "https://www.instagram.com/reels/Abcdefg-1/",
-      "reel/Abcdefg-1/",
-    ],
     ["x", "https://x.com/who/status/123456/photo/1", "who/status/123456"],
     [
       "x",
@@ -178,7 +158,6 @@ test("accept the link forms each service actually shares", () => {
   for (const [app, bad] of [
     ["x", "x.com.evil.com/who/status/123456"],
     ["x", "https://evil.com/x.com/who/status/123456"],
-    ["instagram", "https://www.instagram.com/a/b/reel/Abcdefg-1/"],
     ["tiktok", "https://vm.tiktok.com/ZMabcdefg/"],
   ])
     assert.equal(item(app, bad), undefined, bad);
@@ -455,11 +434,633 @@ test("Reddit passes on a feed being prepared and a request to slow down", async 
     posts: [],
     wait: 4,
     preparing: true,
+    by: "Open RSS",
+    holds: {},
   });
   reply = new Response("", { status: 429, headers: { "Retry-After": "300" } });
   let r = await ask();
   assert.equal(r.status, 429);
-  assert.deepEqual(await r.json(), { wait: 300 });
+  assert.deepEqual(await r.json(), { wait: 300, holds: { "Open RSS": 300 } });
   reply = new Response("", { status: 404 });
   assert.equal((await ask()).status, 404);
+});
+// NewsBlur's answers, in the shape its open source server builds them.
+const signed = {
+  NEWS_KEY: "test",
+  NEWSBLUR_SESSION: "abc123session",
+};
+const story = (n, body, path = "abc" + n + "/a_post_" + n + "/") => ({
+  story_title: "Post " + n + " & more",
+  story_authors: "someone",
+  story_timestamp: String(1798671600 + n * 60),
+  story_permalink: "https://www.reddit.com/r/psg/comments/" + path,
+  story_content:
+    body +
+    '<p>Posted by <a href="https://www.reddit.com/user/someone">u/someone</a> &middot; <a href="https://www.reddit.com/r/psg/">[comments]</a></p>',
+});
+const followed = {
+  authenticated: true,
+  feeds: {
+    7: { id: 7, feed_address: "https://www.reddit.com/r/psgfans/.rss" },
+    42: { id: 42, feed_address: "https://www.reddit.com/r/psg/.rss" },
+  },
+};
+function blur(t, answers) {
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (url, o = {}) => {
+    const u = new URL(url);
+    asked.push(
+      (o.method || "GET") +
+        " " +
+        (u.host === "www.newsblur.com" ? u.pathname : u.host) +
+        (o.body ? " " + o.body : ""),
+    );
+    if (u.host === "www.newsblur.com") {
+      assert.equal(o.headers.Cookie, "newsblur_sessionid=abc123session");
+      assert.equal(o.redirect, "manual", "the session must not be forwarded");
+    } else assert.ok(!o.headers.Cookie, "the session left NewsBlur");
+    const hit = Object.keys(answers).find((k) =>
+      (u.host + u.pathname).includes(k),
+    );
+    const a = answers[hit];
+    if (a === undefined) return new Response("", { status: 500 });
+    const value = typeof a === "function" ? a(o) : a;
+    return value instanceof Response ? value : Response.json(value);
+  });
+  return asked;
+}
+const ask = async (query) => {
+  const r = await request("/reddit?" + query, secret[0], signed);
+  return [r.status, await r.json()];
+};
+test("NewsBlur is asked first, with text, photo and article link", async (t) => {
+  const asked = blur(t, {
+    "/reader/feeds": followed,
+    "/reader/feed/42": {
+      authenticated: true,
+      stories: [
+        story(
+          2,
+          '<p>Hello <b>there</b></p><script>bad()</script><p><img src="https://i.redd.it/a.jpeg" /></p>',
+        ),
+        story(
+          1,
+          '<p><a href="https://example.com/story">https://example.com/story</a></p>',
+        ),
+        // Another community's post in this feed is not trusted.
+        {
+          ...story(3, ""),
+          story_permalink: "https://www.reddit.com/r/other/comments/a/b/",
+        },
+        { ...story(4, ""), story_permalink: "https://evil.com/r/psg" },
+      ],
+    },
+  });
+  const [status, body] = await ask("r=PSG&sort=hot");
+  assert.equal(status, 200);
+  assert.deepEqual(asked, ["GET /reader/feeds", "GET /reader/feed/42"]);
+  assert.deepEqual(body.posts, [
+    {
+      id: "abc2",
+      slug: "a_post_2",
+      r: "psg",
+      title: "Post 2 & more",
+      by: "u/someone",
+      date: 1798671720000,
+      text: "Hello there",
+      image: "https://i.redd.it/a.jpeg",
+    },
+    {
+      id: "abc1",
+      slug: "a_post_1",
+      r: "psg",
+      title: "Post 1 & more",
+      by: "u/someone",
+      date: 1798671660000,
+      text: "",
+      out: "https://example.com/story",
+    },
+  ]);
+  assert.equal(body.by, "NewsBlur");
+  assert.equal(body.feed, 42);
+  assert.ok(body.wait >= 1800, "asked too often");
+});
+test("a known NewsBlur feed takes one request, a new community is followed once", async (t) => {
+  let asked = blur(t, {
+    "/reader/feed/42": { authenticated: true, stories: [story(1, "")] },
+  });
+  assert.equal((await ask("r=psg&feed=42"))[0], 200);
+  assert.deepEqual(asked, ["GET /reader/feed/42"]);
+  t.mock.restoreAll();
+  asked = blur(t, {
+    "/reader/feeds": { authenticated: true, feeds: {} },
+    "/reader/add_url": { authenticated: true, code: 1, feed: { id: 9 } },
+    "/reader/feed/9": { authenticated: true, stories: [story(1, "")] },
+  });
+  assert.equal((await ask("r=psg"))[1].feed, 9);
+  assert.deepEqual(asked, [
+    "GET /reader/feeds",
+    "POST /reader/add_url url=https%3A%2F%2Fwww.reddit.com%2Fr%2Fpsg",
+    "GET /reader/feed/9",
+  ]);
+});
+test("Open RSS is asked only when NewsBlur fails, and not during its wait", async (t) => {
+  const xml = () =>
+    new Response(atomFeed(entry(1, "")), {
+      headers: { "Cache-Control": "public,max-age=9000" },
+    });
+  for (const broken of [
+    { "/reader/": new Response("", { status: 502 }) },
+    { "/reader/": { authenticated: false } },
+    { "/reader/": new Response("<html>", { status: 200 }) },
+    { "/reader/": { authenticated: true, stories: [], feeds: followed.feeds } },
+  ]) {
+    const asked = blur(t, { ...broken, "openrss.org": xml });
+    const [status, body] = await ask("r=psg&feed=42");
+    assert.equal(status, 200, JSON.stringify(broken));
+    assert.equal(body.by, "Open RSS");
+    assert.equal(body.posts.length, 1);
+    assert.equal(asked.filter((a) => a.includes("openrss")).length, 1);
+    t.mock.restoreAll();
+  }
+  let asked = blur(t, {
+    "/reader/": { authenticated: false },
+    "openrss.org": new Response("", {
+      status: 503,
+      headers: { "Retry-After": "3600" },
+    }),
+  });
+  let [status, body] = await ask("r=psg&feed=42");
+  assert.equal(status, 429);
+  assert.equal(body.holds["Open RSS"], 3600);
+  assert.equal(body.signedOut, true);
+  t.mock.restoreAll();
+  asked = blur(t, { "/reader/": { authenticated: false }, "openrss.org": xml });
+  [status, body] = await ask("r=psg&feed=42&no=Open+RSS");
+  assert.ok(!asked.some((a) => a.includes("openrss")), "asked during a wait");
+  assert.equal(status, 502);
+});
+test("a NewsBlur stumble is retried before Open RSS's long wait ends", async (t) => {
+  blur(t, {
+    "/reader/": new Response("", { status: 502 }),
+    "openrss.org": new Response("", {
+      status: 503,
+      headers: { "Retry-After": "3600" },
+    }),
+  });
+  const [status, body] = await ask("r=psg&feed=42");
+  assert.equal(status, 429);
+  assert.equal(body.wait, 900);
+  assert.equal(body.holds["Open RSS"], 3600);
+});
+test("without a NewsBlur session only Open RSS is used", async (t) => {
+  const asked = blur(t, {
+    "openrss.org": new Response(atomFeed(entry(1, ""))),
+  });
+  const r = await request("/reddit?r=psg", ...secret);
+  assert.equal((await r.json()).by, "Open RSS");
+  assert.deepEqual(asked, ["GET openrss.org"]);
+});
+test("NewsBlur comments are read, then the thread is unfollowed", async (t) => {
+  const address = "https://www.reddit.com/r/psg/comments/abc1/a_post_1/";
+  const reply = (n, text) => ({
+    ...story(n, ""),
+    story_permalink: address + "c" + n + "/",
+    story_content:
+      "<p>" + text + '</p><p><a href="' + address + '">[context]</a></p>',
+  });
+  const asked = blur(t, {
+    "/reader/add_url": {
+      authenticated: true,
+      code: 1,
+      feed: { id: 77, feed_address: address },
+    },
+    "/reader/feed/77": {
+      authenticated: true,
+      stories: [reply(2, "Second"), reply(3, "Third"), story(1, "The post")],
+    },
+    "/reader/delete_feed": { authenticated: true, code: 1 },
+  });
+  const [status, body] = await ask("r=psg&id=abc1&slug=a_post_1");
+  assert.equal(status, 200);
+  assert.deepEqual(
+    body.comments.map((c) => c.text),
+    ["Second", "Third"],
+  );
+  assert.deepEqual(asked, [
+    "POST /reader/add_url url=" + encodeURIComponent(address),
+    "GET /reader/feed/77",
+    "POST /reader/delete_feed feed_id=77",
+  ]);
+  t.mock.restoreAll();
+  // Only the thread that was just opened may be unfollowed.
+  const other = blur(t, {
+    "/reader/add_url": {
+      authenticated: true,
+      code: 1,
+      feed: { id: 42, feed_address: "https://www.reddit.com/r/psg/.rss" },
+    },
+    "openrss.org": new Response(atomFeed()),
+  });
+  await ask("r=psg&id=abc1&slug=a_post_1");
+  assert.ok(!other.some((a) => a.includes("delete_feed")));
+});
+test("the NewsBlur session never reaches the browser", async (t) => {
+  blur(t, {
+    "/reader/feeds": followed,
+    "/reader/feed/42": { authenticated: true, stories: [story(1, "")] },
+  });
+  const r = await request("/reddit?r=psg", secret[0], signed);
+  assert.ok(!JSON.stringify([...r.headers]).includes("abc123"));
+  assert.ok(!(await r.text()).includes("abc123"));
+  for (const bad of ["feed=1x", "feed=-1", "feed=", "feed=1/../2"])
+    assert.equal((await ask("r=psg&" + bad))[0], 400, bad);
+});
+test("NewsBlur's posts are picked for today, photos and stories first", async (t) => {
+  const now = Date.now() / 1000,
+    at = (n, hours, body = "<p>Just words</p>") => ({
+      ...story(n, body),
+      story_timestamp: String(Math.round(now - hours * 3600)),
+    }),
+    photo = '<p><img src="https://i.redd.it/a.jpeg" /></p>',
+    link = '<p><a href="https://example.com/s">https://example.com/s</a></p>';
+  const stories = [
+    at(1, 1),
+    at(2, 2, photo),
+    at(3, 5),
+    at(4, 23, link),
+    at(5, 25, photo),
+    at(6, 26),
+  ];
+  let limit;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    limit = Number(new URL(url).searchParams.get("limit"));
+    return Response.json({ authenticated: true, stories });
+  });
+  const ids = async (sort) =>
+    (await ask("r=psg&feed=42&sort=" + sort))[1].posts.map((p) => p.id);
+  assert.deepEqual(await ids("top"), [
+    "abc2",
+    "abc4",
+    "abc1",
+    "abc3",
+    "abc5",
+    "abc6",
+  ]);
+  assert.ok(limit >= 40, "too few to pick from");
+  assert.deepEqual(
+    await ids("new"),
+    stories.map((_, i) => "abc" + (i + 1)),
+  );
+  // More is read than sent, so the car still gets a short list.
+  stories.push(...Array.from({ length: 40 }, (_, i) => at(10 + i, 3)));
+  assert.equal((await ids("top")).length, 20);
+});
+
+// SportScore's real field names, checked on 31 December 2026.
+const raw = (more = {}) => ({
+  home: "RC Lens",
+  away: "Paris Saint Germain",
+  home_logo: "https://img.thesports.com/a.png",
+  home_score: null,
+  away_score: null,
+  home_shootout_score: null,
+  away_shootout_score: null,
+  status: "upcoming",
+  status_text: "Not started",
+  live_minute: null,
+  time: "2026-12-30T19:45:00+00:00",
+  competition: "French Ligue 1",
+  url: "/football/match/rc-lens-vs-paris-saint-germain/l5ergph4jn00r8k/",
+  home_slug: "rc-lens",
+  away_slug: "paris-saint-germain",
+  competition_slug: "french-ligue-1",
+  competition_popular: true,
+  ...more,
+});
+const sports = async (query, code = secret[0]) => {
+  const r = await request("/sports?" + query, code, { NEWS_KEY: "test" });
+  return [r.status, await r.json().catch(() => null)];
+};
+test("Sports is private and only asks SportScore for well-formed things", async (t) => {
+  const asked = t.mock.method(globalThis, "fetch", async () => {
+    throw Error("no request expected");
+  });
+  assert.equal((await sports("live=1", {}))[0], 403);
+  const many = Array.from({ length: 21 }, (_, i) => "c" + i).join(",");
+  for (const bad of [
+    "",
+    "sport=darts&live=1",
+    "day=a/b&from=1&to=2",
+    "day=a&from=0&to=999999999999",
+    "day=a&from=x&to=2",
+    "day=" + many + "&from=0&to=86400000",
+    "match=../x",
+    "table=A%20B",
+    "team=a/../b",
+    "h2h=a",
+    "h2h=a,b,c",
+    "find=x",
+    "scorers=a&stat=cards",
+  ])
+    assert.equal((await sports(bad))[0], 400, bad);
+  assert.equal(asked.mock.callCount(), 0);
+});
+test("a day is asked for by competition across both UTC dates", async (t) => {
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (url, o) => {
+    const u = new URL(url);
+    asked.push(u);
+    assert.equal(u.origin, "https://sportscore.com");
+    assert.match(o.headers["User-Agent"], /^Atom/);
+    const date = u.searchParams.get("date");
+    if (u.searchParams.get("competition") === "bundesliga") throw Error("down");
+    return Response.json({
+      matches: [
+        raw({
+          time: date + "T12:59:00+00:00",
+          url: "/football/match/early/e" + date.slice(-2) + "/",
+        }),
+        raw({
+          time: date + "T19:45:00+00:00",
+          status: "finished",
+          status_text: "Finished",
+          home_score: "1",
+          away_score: "2",
+          home_shootout_score: 4,
+          away_shootout_score: 5,
+        }),
+      ],
+    });
+  });
+  const from = Date.parse("2026-12-29T13:00:00Z");
+  const [status, body] = await sports(
+    "day=french-ligue-1,bundesliga&from=" + from + "&to=" + (from + 864e5),
+  );
+  assert.equal(status, 200);
+  assert.equal(asked.length, 4);
+  assert.deepEqual(body.failed, ["bundesliga"]);
+  assert.deepEqual(
+    body.matches.map((m) => new Date(m.at).toISOString()),
+    ["2026-12-29T19:45:00.000Z", "2026-12-30T12:59:00.000Z"],
+  );
+  assert.deepEqual(body.matches[0], {
+    id: "l5ergph4jn00r8k",
+    h: "RC Lens",
+    a: "Paris Saint Germain",
+    hk: "rc-lens",
+    ak: "paris-saint-germain",
+    hs: "1",
+    as: "2",
+    pens: "4–5",
+    s: "finished",
+    t: "Finished",
+    at: Date.parse("2026-12-29T19:45:00Z"),
+    c: "french-ligue-1",
+    cn: "French Ligue 1",
+  });
+  assert.ok(!("hs" in body.matches[1]), "a score for a match not played");
+});
+test("a busy day is paced, so SportScore's limit is not reached", async (t) => {
+  let now = 0,
+    most = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    most = Math.max(most, ++now);
+    await new Promise((done) => setTimeout(done, 5));
+    now--;
+    return Response.json({ matches: [] });
+  });
+  const names = Array.from({ length: 15 }, (_, i) => "c" + i).join(",");
+  const from = Date.parse("2026-12-29T13:00:00Z");
+  const [status] = await sports(
+    "day=" + names + "&from=" + from + "&to=" + (from + 864e5),
+  );
+  assert.equal(status, 200);
+  assert.ok(most <= 3, most + " at once");
+});
+test("a refusal part-way through a day stops the rest", async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () =>
+    ++calls > 4
+      ? new Response("", { status: 429 })
+      : Response.json({ matches: [] }),
+  );
+  const names = Array.from({ length: 15 }, (_, i) => "c" + i).join(",");
+  const from = Date.parse("2026-12-29T13:00:00Z");
+  const [status, body] = await sports(
+    "day=" + names + "&from=" + from + "&to=" + (from + 864e5),
+  );
+  assert.equal(status, 200);
+  assert.equal(body.wait, 900);
+  assert.ok(calls <= 7, calls + " calls");
+  assert.ok(body.failed.length > 10);
+});
+test("a match keeps events, statistics and lines, and drops betting odds", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      match: {
+        ...raw({ status: "finished", home_score: "1", away_score: "2" }),
+        id: "l5ergph4jn00r8k",
+        round: "Round 15",
+        venue: "Stade Bollaert-Delelis",
+        venue_city: "Lens",
+        referee: "Someone",
+        home_ht_score: 0,
+        away_ht_score: 1,
+        odds: { markets: [{ rows: [{ company: "Bet365" }] }] },
+        incidents: [
+          {
+            time: 12,
+            type: "Goal",
+            side: "away",
+            player: "A",
+            is_goal: true,
+            home_score: 0,
+            away_score: 1,
+          },
+          {
+            time: 60,
+            type: "Substitution",
+            side: "home",
+            player: "",
+            is_sub: true,
+            player_in: "In",
+            player_out: "Out",
+          },
+        ],
+        stats: [
+          {
+            label: "Ball Possession",
+            home: 44,
+            away: 56,
+            home_pct: 44,
+            away_pct: 56,
+            suffix: "%",
+          },
+        ],
+        lineups: {
+          home_formation: "4-3-3",
+          away_formation: "",
+          confirmed: false,
+          home_xi: [
+            { name: "Keeper", number: 1, position: "G", captain: true },
+          ],
+          home_subs: [],
+          away_xi: [],
+          away_subs: [],
+        },
+      },
+    }),
+  );
+  const [, m] = await sports("match=l5ergph4jn00r8k");
+  assert.equal(m.ht, "0–1");
+  assert.equal(m.venue, "Stade Bollaert-Delelis, Lens");
+  assert.deepEqual(m.events, [
+    { m: 12, k: "Goal", side: "away", n: "A", sc: "0–1" },
+    { m: 60, k: "Substitution", side: "home", in: "In", out: "Out" },
+  ]);
+  assert.deepEqual(m.stats, [
+    { l: "Ball Possession", h: "44%", a: "56%", p: 44 },
+  ]);
+  assert.deepEqual(m.lineups.h, {
+    f: "4-3-3",
+    xi: [{ n: "Keeper", no: 1, p: "G", c: true }],
+    subs: [],
+  });
+  assert.equal(m.lineups.sure, false);
+  assert.ok(!/Bet365|odds/.test(JSON.stringify(m)));
+});
+test("an unplayed match has no half-time score", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      match: {
+        ...raw(),
+        id: "x1",
+        home_ht_score: 0,
+        away_ht_score: 0,
+        incidents: [],
+        stats: [],
+        lineups: null,
+      },
+    }),
+  );
+  const [, m] = await sports("match=x1");
+  assert.ok(!m.ht && !m.lineups && !("hs" in m));
+});
+test("Sports passes on a wait and says when something is missing", async (t) => {
+  let reply = () =>
+    new Response("", { status: 429, headers: { "Retry-After": "120" } });
+  t.mock.method(globalThis, "fetch", async () => reply());
+  assert.deepEqual(await sports("live=1"), [429, { wait: 900 }]);
+  reply = () => Response.json({ error: "No standings data" }, { status: 404 });
+  assert.equal((await sports("table=big-bash-league"))[0], 404);
+  reply = () => new Response("<html>", { status: 403 });
+  assert.equal((await sports("live=1"))[0], 502);
+});
+test("the Sports screen is its own small file and needs no other site", async () => {
+  const packed = await pack();
+  const js = await packed.fetch(new Request("https://localhost/sports.js"), {});
+  assert.equal(js.status, 200);
+  const total = gzipSync(await js.text()).length;
+  console.log(total + " gzip bytes for Sports");
+  assert.ok(total < 9000);
+  const policy = (
+    await packed.fetch(new Request("https://localhost/"), {})
+  ).headers.get("content-security-policy");
+  assert.doesNotMatch(policy, /instagram|sportscore|thesports/);
+  assert.equal(
+    (await packed.fetch(new Request("https://localhost/instagram"), {})).status,
+    404,
+  );
+});
+
+// Atom For You: Atom's own picks, never TikTok's For You.
+const { choose, topics, creators } = await import("./public/foryou.js");
+test("every interest has recent public videos behind it", () => {
+  assert.deepEqual(Object.keys(topics), [
+    "Football",
+    "PSG",
+    "Apple",
+    "Technology",
+    "Tesla",
+    "Movies",
+    "Gaming",
+    "Comedy",
+  ]);
+  for (const name in topics)
+    for (const who of topics[name]) {
+      const ids = (creators[who] || [""])[0].split(" ");
+      assert.ok(ids.length >= 7, who);
+      for (const id of ids) assert.match(id, /^\d{19}$/);
+      assert.equal(new Set(ids).size, ids.length, who);
+    }
+});
+test("likes steer Atom For You without taking it over", () => {
+  const pools = [
+    { id: "@a", topic: "Football", all: [1] },
+    { id: "@b", topic: "Football", all: [1] },
+    { id: "@c", topic: "Tesla", all: [1] },
+    { id: "@d", topic: "Movies", all: [1] },
+  ];
+  // An even spread of numbers stands in for chance, so this never flickers.
+  const count = (likes) => {
+    const n = {};
+    for (let i = 0; i < 60; i++)
+      for (let j = 0; j < 60; j++) {
+        const spin = [(i + 0.5) / 60, (j + 0.5) / 60];
+        const { id } = choose(pools, likes, () => spin.shift());
+        n[id] = (n[id] || 0) + 1 / 3600;
+      }
+    return n;
+  };
+  const before = count([]),
+    after = count(Array(30).fill({ who: "@a", topic: "Football" }));
+  assert.ok(Math.abs(before["@c"] - 1 / 3) < 0.03);
+  assert.ok(after["@a"] > before["@a"] * 1.8, "liking changed nothing");
+  assert.ok(after["@b"] > 0.05 && after["@c"] > 0.15, "a like took over");
+});
+test("a TikTok export gives recent likes and favourites, and nothing else", async () => {
+  const { likes, pack: squeeze } = await import("./tiktok.mjs");
+  const link = (n) =>
+    "https://www.tiktokv.com/share/video/77249663507683530" + n + "/";
+  const found = likes({
+    Activity: {
+      "Like List": {
+        ItemFavoriteList: [
+          { date: "2026-10-01 10:00:00", link: link(10) },
+          { date: "2026-12-01 10:00:00", link: link(11) },
+        ],
+      },
+      "Favorite Videos": {
+        FavoriteVideoList: [
+          { Date: "2026-11-01 10:00:00", Link: link(12) },
+          { Date: "2026-09-01 10:00:00", Link: link(11) },
+        ],
+      },
+      "Video Browsing History": {
+        VideoList: [{ Date: "2026-12-30 10:00:00", Link: link(13) }],
+      },
+    },
+    "Direct Messages": {
+      "Chat History": { a: [{ Date: "2026-12-30", Content: link(14) }] },
+    },
+  });
+  assert.deepEqual(
+    found,
+    [11, 12, 10].map((n) => "77249663507683530" + n),
+  );
+  assert.ok(squeeze(Array(900).fill("7724966350768353010")).length <= 5000);
+});
+test("imported likes stay behind the access code", async () => {
+  const { pack: squeeze } = await import("./tiktok.mjs");
+  const ids = ["7724966350768353010", "6718335390845095173"],
+    env = { NEWS_KEY: "test", TIKTOK_LIKES: squeeze(ids) };
+  assert.equal((await request("/likes", {}, env)).status, 403);
+  assert.deepEqual(await (await request("/likes", secret[0], env)).json(), {
+    ids,
+  });
+  assert.deepEqual(
+    await (await request("/likes", secret[0], { NEWS_KEY: "test" })).json(),
+    { ids: [] },
+  );
 });

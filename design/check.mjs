@@ -27,14 +27,14 @@ try{
  await page.route('**/*',route=>route.request().url()===url?route.fulfill({body,headers:Object.fromEntries(response.headers)}):route.abort());
  await page.goto(url);
  fs.mkdirSync('design/current',{recursive:true});
- for(const [name,w,h] of [['home',1200,720],['home',960,540],['home',800,480],['home',390,844],...['tiktok','instagram','x','reddit','news','settings','diagnostics'].map(n=>[n,1200,720])]){
+ for(const [name,w,h] of [['home',1200,720],['home',960,540],['home',800,480],['home',390,844],...['tiktok','x','reddit','news','settings','diagnostics'].map(n=>[n,1200,720])]){
    await page.setViewportSize({width:w,height:h});
    await page.evaluate(n=>location.hash=n,name);
    await page.waitForSelector('body.'+name+' main '+(name==='home'?'.apps':'h1'));
    await page.mouse.move(1,1);
    if(name==='home'){
      const names=await page.locator('.apps a').allTextContents();
-     if(names.join(',')!=='TikTok,Instagram,X,Reddit,News')failures.push('Dock content changed');
+     if(names.join(',')!=='TikTok,Sports,X,Reddit,News')failures.push('Dock content changed');
      if(await page.evaluate(()=>document.body.scrollWidth>innerWidth||document.body.scrollHeight>innerHeight))failures.push('Overflow at '+w);
    }
    const file=name+'-'+w+'x'+h+'.png';

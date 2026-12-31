@@ -18,7 +18,7 @@
 
 - [ ] Field report from the car in Park. Validate sound, touch, autoplay, fullscreen, login, sleep/wake, Wi-Fi and cellular.
 - [ ] Extended playback, memory plateau after repeated navigation, and visual tuning at actual browser dimensions.
-- [ ] Revisit personalised TikTok only if supported grants become available. Instagram personal access remains platform-only.
+- [ ] Revisit personalised TikTok only if supported grants become available.
 - [ ] Reddit requires approved client access before implementing bounded posts, lazy media, threaded comments and OAuth actions. X API spending is disabled.
 - [ ] Release 1.0 after vehicle validation and regression triage.
 
@@ -31,5 +31,10 @@
 - [ ] TikTok likes and favourites through the Data Portability API, if Australian accounts qualify.
 - [x] Play the TikTok feed with sound in Chrome and in the macOS WebKit engine.
 - [ ] Test swiping, sound and smoothness in the car.
-- [ ] Import a personal TikTok data file, so liked and saved videos can join the feed.
-- [ ] Approve new reference images for the TikTok, Instagram, Reddit and News screens.
+- [x] Import likes and favourites from a personal TikTok data file. Tested with sample data only.
+- [x] Reddit through NewsBlur, with Open RSS and saved posts behind it.
+- [x] Replace Instagram with Sports.
+- [x] Atom For You: interests, likes and saves.
+- [ ] Watch a live match in Sports. None was on while it was built, so live updates are tested with stand-in data.
+- [ ] In the car: TikTok's QR sign-in, whether it lasts, and Sports on a phone connection.
+- [ ] Approve new reference images for the home, TikTok, Reddit and News screens. On the home screen only the second icon and its label differ.

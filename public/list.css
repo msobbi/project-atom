@@ -129,3 +129,12 @@
     display: block;
   }
 }
+/* The video area keeps its size between players, so a quick flick always lands. */
+.screen {
+  min-height: 94vh;
+}
+@media (max-width: 600px) {
+  .screen {
+    min-height: 60vh;
+  }
+}

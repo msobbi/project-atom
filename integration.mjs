@@ -23,7 +23,7 @@ try {
   await p.goto(origin);
   // Start from empty libraries. New visitors get suggestions that open at once.
   await p.evaluate(() => {
-    for (const app of ["tiktok", "instagram", "x", "reddit"])
+    for (const app of ["tiktok", "x", "reddit"])
       localStorage.setItem("atom.list." + app, "[]");
   });
   await p.reload();
@@ -84,20 +84,6 @@ try {
   await act("close");
   assert.equal(await p.locator("iframe").count(), 0);
   console.log("recovery + cleanup OK");
-  await go("instagram");
-  await add("@instagram");
-  await add("https://www.instagram.com/reel/C12345678/?igsh=drop");
-  assert.equal(await p.locator(".entry").count(), 2);
-  await act("remove0");
-  await add("https://www.instagram.com/p/fA9uwTtkSN/");
-  await act("close").catch(() => {});
-  await act("play0");
-  await p.waitForTimeout(4500);
-  console.log(
-    "IG frames",
-    p.frames().map((f) => f.url().split("?")[0].slice(0, 75)),
-  );
-  await act("close");
   await go("x");
   await add("@TwitterDev");
   await add("https://x.com/jack/status/20");
@@ -150,7 +136,7 @@ try {
     await act("refresh");
     await p.waitForTimeout(1200);
     console.log("offline", await p.innerText("#info"));
-    for (let app of ["instagram", "x", "reddit", "tiktok", "news"])
+    for (let app of ["x", "reddit", "tiktok", "news"])
       await go(app);
     await act("wide");
     await act("filter:Saved");

@@ -22,6 +22,10 @@ TikTok runs in public/feed.js as a shuffled feed. It keeps one player on screen 
 
 public/reddit.js is built as its own file of about 3.3 KB gzipped and imported the first time Reddit is opened, so the first page stays under its 20 KB limit. Shared helpers are passed to it. If it cannot load, the saved library opens instead. The reader asks for one community at a time, at least 1.5 seconds apart, stores up to 15 lists of 20 posts, and never asks again before the stated expiry. One photo is in the page at a time.
 
+## Sports and Atom For You
+
+public/sports.js and public/foryou.js follow the same pattern as the Reddit reader: separate files, fetched on first use. Sports asks the Worker, which asks SportScore for each competition on both UTC dates an Australian day covers, three requests at a time, and returns only the fields the screen draws. It polls once a minute, only while a match is on and the screen is visible, and never in Data Saver. To add a sport, add its competitions to the list at the top of public/sports.js. public/foryou.js holds the videos and the weighting: an interest is picked first, then an account, and likes add a capped amount.
+
 ## Reading screens
 
 News and Reddit share public/list.js for their rows, story view and menu, and public/list.css for their look. The styles are packed into the first response after atom.css, so opening a screen adds no style sheet.

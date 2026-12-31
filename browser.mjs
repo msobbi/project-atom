@@ -41,10 +41,10 @@ try {
   await click("mode:Balanced");
   await p.click("#brand");
   for (let i = 0; i < 6; i++)
-    for (let n of ["tiktok", "instagram", "x", "reddit", "news"]) {
+    for (let n of ["tiktok", "sports", "x", "reddit", "news"]) {
       await p.click('.apps a[href="#' + n + '"]');
       await p.waitForSelector(
-        { news: "#filters", reddit: "#tabs" }[n] || "#add",
+        { news: "#filters", reddit: "#tabs", sports: "#tabs" }[n] || "#add",
       );
       await p.click("#brand");
     }

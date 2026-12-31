@@ -9,11 +9,13 @@ const bundle = (file, format) =>
     bundle: true,
     write: false,
     format,
-    external: ["/reddit.js"],
+    external: ["/reddit.js", "/sports.js", "/foryou.js"],
   }).outputFiles[0].text;
 const js = bundle("atom.js", "iife"),
-  // Fetched when Reddit is first opened, so the launcher stays small.
-  reddit = bundle("reddit.js", "esm");
+  // Fetched when first opened, so the launcher stays small.
+  reddit = bundle("reddit.js", "esm"),
+  sports = bundle("sports.js", "esm"),
+  foryou = bundle("foryou.js", "esm");
 const css = transformSync(
   fs.readFileSync("public/atom.css", "utf8") +
     fs.readFileSync("public/list.css", "utf8"),
@@ -42,7 +44,12 @@ const packed = fs
       "' 'self'; img-src 'self' data: https://preview.redd.it https://external-preview.redd.it https://i.redd.it",
   )
   .replace(/\/\*PACK\*\/\s*\{\}/, () =>
-    JSON.stringify({ "/index.html": html, "/reddit.js": reddit }),
+    JSON.stringify({
+      "/index.html": html,
+      "/reddit.js": reddit,
+      "/sports.js": sports,
+      "/foryou.js": foryou,
+    }),
   );
 // Identifies page and headers together, so any change invalidates the copy.
 const build = createHash("sha256").update(packed).digest("base64url");

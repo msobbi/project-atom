@@ -17,7 +17,6 @@ export function item(app, raw) {
           "www.twitter.com",
           "mobile.twitter.com",
         ],
-        instagram: ["www.instagram.com", "instagram.com"],
         reddit: [
           "www.reddit.com",
           "reddit.com",
@@ -106,18 +105,6 @@ export function item(app, raw) {
       };
     return;
   }
-  if (app === "instagram") {
-    match = path.match(/^(?:[\w.]{1,30}\/)?(p|reel)s?\/([\w-]{5,30})$/);
-    if (match) {
-      path = match[1] + "/" + match[2];
-      return {
-        id: match[2],
-        label: (match[1] === "p" ? "Post " : "Reel ") + match[2],
-        path: path + "/",
-        player: "https://www.instagram.com/" + path + "/embed/",
-      };
-    }
-  }
   let handle = path.replace(/^@/, "");
   if (
     (app === "x" ? /^\w{1,15}$/ : /^[\w.]{1,30}$/).test(handle) &&
@@ -126,13 +113,6 @@ export function item(app, raw) {
     return {
       id: "@" + handle.toLowerCase(),
       label: "@" + handle,
-      path:
-        (app === "tiktok" ? "@" : "") +
-        handle +
-        (app === "instagram" ? "/" : ""),
-      ...(app === "instagram" && {
-        profile: true,
-        player: "https://www.instagram.com/" + handle + "/embed/",
-      }),
+      path: (app === "tiktok" ? "@" : "") + handle,
     };
 }

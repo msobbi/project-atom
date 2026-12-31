@@ -149,66 +149,203 @@ async function load(i, small) {
 const openrss = "https://openrss.org/feed/www.reddit.com/r/",
   sorts = { hot: "hot/", new: "new/", top: "top/?t=day" };
 const seconds = (text) => Math.min(172800, parseInt(text, 10) || 0);
+// A post's HTML becomes plain text, one photo and one article link.
+function plain(html) {
+  const image = decode((html.match(/<img[^>]*? src="([^"]+)"/) || [])[1] || ""),
+    out = decode(
+      (html.match(/<a[^>]*? href="(https:\/\/[^"]+)"[^>]*>https?:/) || [])[1] ||
+        "",
+    ),
+    text = decode(
+      html
+        .replace(/<(script|style)[\s\S]*?<\/\1>/g, "")
+        .replace(/\s+/g, " ")
+        .replace(/<li>/g, "• ")
+        .replace(/<br ?\/?>|<\/(p|li|h\d|blockquote)>/g, "\n")
+        .replace(/<[^>]+>/g, ""),
+    )
+      .split("\n")
+      .map((l) => l.trim())
+      // A shared link is offered as a button, not repeated as text.
+      .filter((l) => l && l !== out)
+      .join("\n");
+  return {
+    text: text.length > 2500 ? text.slice(0, 2497) + "…" : text,
+    ...(/^https:\/\/(preview|external-preview|i)\.redd\.it\//.test(image) && {
+      image,
+    }),
+    ...(out && !/^https:\/\/\w+\.reddit\.com\//.test(out) && { out }),
+  };
+}
 export function thread(xml) {
   return xml
     .split("<entry>", 41)
     .slice(1)
     .map((s) => {
       const part = (a, b) => (s.split(a)[1] || "").split(b)[0];
-      const url = part('<link href="', '"'),
-        // The feed wraps the author's HTML once. The last line is a signature.
-        html = decode(part('<content type="html">', "</content>")).replace(
-          /<p>\s*- \(\/u\/[\s\S]{0,1500}$/,
-          "",
-        ),
-        image = decode((html.match(/<img[^>]*? src="([^"]+)"/) || [])[1] || ""),
-        out = decode(
-          (html.match(/<a[^>]*? href="(https:\/\/[^"]+)"[^>]*>https?:/) ||
-            [])[1] || "",
-        );
-      const lines = decode(
-        html
-          .replace(/<(script|style)[\s\S]*?<\/\1>/g, "")
-          .replace(/\s+/g, " ")
-          .replace(/<li>/g, "• ")
-          .replace(/<br ?\/?>|<\/(p|li|h\d|blockquote)>/g, "\n")
-          .replace(/<[^>]+>/g, ""),
-      )
-        .split("\n")
-        .map((l) => l.trim())
-        // A shared link is offered as a button, not repeated as text.
-        .filter((l) => l && l !== out);
-      const text = lines.join("\n");
       return {
-        url,
+        url: part('<link href="', '"'),
         title: clean(part("<title>", "</title>")).slice(0, 300),
         by: clean(part("<name>", "</name>")).replace(/^\//, "").slice(0, 40),
         date: Date.parse(part("<published>", "</published>")),
-        text: text.length > 2500 ? text.slice(0, 2497) + "…" : text,
-        ...(/^https:\/\/(preview|external-preview|i)\.redd\.it\//.test(
-          image,
-        ) && {
-          image,
-        }),
-        ...(out && !/^https:\/\/\w+\.reddit\.com\//.test(out) && { out }),
+        // The feed wraps the author's HTML once. The last line is a signature.
+        ...plain(
+          decode(part('<content type="html">', "</content>")).replace(
+            /<p>\s*- \(\/u\/[\s\S]{0,1500}$/,
+            "",
+          ),
+        ),
       };
     });
 }
-async function reddit(params) {
-  const r = params.get("r") || "",
-    sort = params.get("sort") || "hot",
-    id = params.get("id"),
-    slug = params.get("slug") || "";
+// Reddit addresses in groups: community, post, title, then any comment.
+const own =
+  /^https:\/\/www\.reddit\.com\/r\/(\w+)\/comments\/(\w+)\/([^/?#"]*)\/([^?#"]*)$/;
+const asPosts = (found) =>
+  found
+    .filter((e) => (own.exec(e.url) || [])[4] === "" && e.title && e.date)
+    .map(({ url, ...e }) => {
+      const [, r, id, slug] = own.exec(url);
+      return { id, slug, r, ...e };
+    });
+const asComments = (found, is) =>
+  found
+    .filter((e) => is(own.exec(e.url) || []) && e.text && e.date)
+    .slice(0, 30)
+    .map(({ by, date, text }) => ({ by, date, text }));
+// Each provider answers [status, body]. They are tried in this order, and one
+// that asked for a wait is left alone until it is over.
+const providers = [
+  { name: "NewsBlur", ready: (env) => env.NEWSBLUR_SESSION, load: newsblur },
+  { name: "Open RSS", ready: () => true, load: openRss },
+];
+async function reddit(params, env) {
+  const q = {
+    r: params.get("r") || "",
+    sort: params.get("sort") || "hot",
+    id: params.get("id"),
+    slug: params.get("slug") || "",
+    feed: params.get("feed"),
+  };
   if (
-    !/^\w{2,21}$/.test(r) ||
-    !Object.hasOwn(sorts, sort) ||
-    (id !== null &&
+    !/^\w{2,21}$/.test(q.r) ||
+    !Object.hasOwn(sorts, q.sort) ||
+    (q.feed !== null && !/^\d{1,12}$/.test(q.feed)) ||
+    (q.id !== null &&
       !(
-        /^[a-z0-9]{3,12}$/.test(id) &&
-        /^(?:[\w-]|%[0-9a-f]{2}){1,300}$/i.test(slug)
+        /^[a-z0-9]{3,12}$/.test(q.id) &&
+        /^(?:[\w-]|%[0-9a-f]{2}){1,300}$/i.test(q.slug)
       ))
   )
     return [400, {}];
+  const waiting = params.getAll("no"),
+    holds = {};
+  let signedOut,
+    stumbled,
+    last = [502, {}];
+  for (const { name, ready, load } of providers) {
+    if (!ready(env) || waiting.includes(name)) continue;
+    const [status, body] = await load(q, env).catch(() => [502, {}]);
+    if (status === 200)
+      return [
+        200,
+        { ...body, by: name, holds, ...(signedOut && { signedOut }) },
+      ];
+    if (status === 401) signedOut = true;
+    if (status === 429) holds[name] = body.wait;
+    // One that only stumbled can be asked again before the other's wait ends.
+    else if (status !== 401) stumbled = true;
+    last = [status === 401 ? 502 : status, body];
+  }
+  if (last[0] === 429 && stumbled)
+    last[1] = { wait: Math.min(last[1].wait, 900) };
+  return [last[0], { ...last[1], holds, ...(signedOut && { signedOut }) }];
+}
+// NewsBlur follows each community for one signed-in reader, whose session is a
+// Worker secret. Its API asks to be credited and not hammered.
+async function newsblur({ r, sort, id, slug, feed }, env) {
+  const signal = AbortSignal.timeout(12000);
+  const ask = async (path, form) => {
+    const res = await fetch("https://www.newsblur.com/reader/" + path, {
+      ...(form && { method: "POST", body: String(new URLSearchParams(form)) }),
+      headers: {
+        Cookie: "newsblur_sessionid=" + env.NEWSBLUR_SESSION,
+        "User-Agent": "AtomReader/2.0 (personal feed reader)",
+        ...(form && { "Content-Type": "application/x-www-form-urlencoded" }),
+      },
+      // Never carry the session to another address.
+      redirect: "manual",
+      signal,
+    });
+    if (res.status === 429 || res.status === 503)
+      throw [429, { wait: seconds(res.headers.get("Retry-After")) || 900 }];
+    if (res.status === 403) throw [401, {}];
+    if (!res.ok) throw [502, {}];
+    const body = await res.json();
+    if (body.authenticated === false) throw [401, {}];
+    return body;
+  };
+  const stories = async (n, limit) =>
+    (
+      (await ask("feed/" + n + "?read_filter=all&limit=" + limit)).stories || []
+    ).map((s) => ({
+      url: String(s.story_permalink),
+      title: decode(String(s.story_title)).slice(0, 300),
+      by: "u/" + clean(String(s.story_authors)).slice(0, 38),
+      date: Number(s.story_timestamp) * 1000,
+      ...plain(
+        String(s.story_content || "")
+          .replace(/<p>Posted by <a [\s\S]{0,900}$/, "")
+          .replace(/<p><a [^>]*>\[context\]<\/a><\/p>\s*$/, ""),
+      ),
+    }));
+  const base = "https://www.reddit.com/r/" + r;
+  try {
+    if (id) {
+      const url = base + "/comments/" + id + "/" + slug + "/",
+        { feed: added } = await ask("add_url", { url });
+      // A thread is followed only while it is read, to keep the account tidy.
+      if (!added || !String(added.feed_address).includes("/comments/" + id))
+        return [502, {}];
+      try {
+        const comments = asComments(
+          await stories(added.id, 40),
+          (m) => m[2] === id && m[4],
+        );
+        return comments.length ? [200, { comments, wait: 43200 }] : [502, {}];
+      } finally {
+        await ask("delete_feed", { feed_id: added.id }).catch(() => {});
+      }
+    }
+    if (!feed) {
+      const { feeds = {} } = await ask(
+          "feeds?include_favicons=false&update_counts=false",
+        ),
+        same = new RegExp("reddit\\.com/r/" + r + "/?(\\.rss)?$", "i"),
+        found = Object.values(feeds).find((f) => same.test(f.feed_address));
+      feed = (found || (await ask("add_url", { url: base })).feed || {}).id;
+      if (!feed) return [404, {}];
+    }
+    let posts = asPosts(await stories(feed, 60)).filter(
+      (p) => p.r.toLowerCase() === r.toLowerCase(),
+    );
+    // There are no votes here. Today's posts lead, and those with a photo or a
+    // story lead them, as they usually have the most votes on Reddit.
+    const pick = (p) =>
+      p.date > Date.now() - 864e5 ? (p.image || p.out ? 2 : 1) : 0;
+    if (sort !== "new")
+      posts.sort((a, b) => pick(b) - pick(a) || b.date - a.date);
+    posts = posts.slice(0, 20);
+    // NewsBlur looks at Reddit about once an hour, and only at the newest posts.
+    return posts.length
+      ? [200, { posts, wait: 1800, feed: Number(feed), newest: true }]
+      : [502, {}];
+  } catch (e) {
+    if (Array.isArray(e)) return e;
+    throw e;
+  }
+}
+async function openRss({ r, sort, id, slug }) {
   let url =
       openrss +
       r +
@@ -242,36 +379,293 @@ async function reddit(params) {
       0,
       seconds(age && age[1]) - seconds(res.headers.get("Age")),
     ),
-    found = thread(xml).filter((e) => e.date);
-  const own =
-    /^https:\/\/www\.reddit\.com\/r\/(\w+)\/comments\/(\w+)\/([^/?#"]*)\/([^?#"]*)$/;
-  const body = id
-    ? {
-        comments: found
-          .filter((e) => (own.exec(e.url) || [])[3] === "comment" && e.text)
-          .slice(0, 30)
-          .map(({ by, date, text }) => ({ by, date, text })),
-      }
-    : {
-        posts: found
-          .filter((e) => (own.exec(e.url) || [])[4] === "" && e.title)
-          .slice(0, 20)
-          .map(({ url, ...e }) => {
-            const [, r, id, slug] = own.exec(url);
-            return { id, slug, r, ...e };
-          }),
-      };
+    found = thread(xml);
   return [
     200,
     {
-      ...body,
+      ...(id
+        ? { comments: asComments(found, (m) => m[3] === "comment") }
+        : { posts: asPosts(found).slice(0, 20) }),
       wait,
       ...(!found.length && xml.includes("<generating>") && { preparing: true }),
     },
   ];
 }
+// Scores from SportScore's documented free API. Its terms ask for a named
+// program, a visible credit and caching, and forbid passing the raw data on,
+// so this needs the access code and returns only what the screen draws.
+const place = /^\/\w+\/match\/([\w-]+)\/(?:(\w+)\/)?$/,
+  two = (h, a) => h + "–" + a,
+  dayMs = 864e5;
+function game(m) {
+  const [, slug, id] = place.exec(m.url) || [],
+    text = m.home_score_text != null || m.away_score_text != null,
+    played = m.status !== "upcoming" && m.home_score != null;
+  return {
+    ...(id ? { id } : { slug }),
+    h: m.home,
+    a: m.away,
+    hk: m.home_slug,
+    ak: m.away_slug,
+    ...(played && {
+      hs: String(text ? m.home_score_text || "–" : m.home_score),
+      as: String(text ? m.away_score_text || "–" : m.away_score),
+    }),
+    ...(m.home_shootout_score != null && {
+      pens: two(m.home_shootout_score, m.away_shootout_score),
+    }),
+    s: m.status,
+    t: m.status_text,
+    ...(m.live_minute && { min: String(m.live_minute) }),
+    ...(m.result_text && { r: m.result_text }),
+    at: Date.parse(m.time),
+    c: m.competition_slug,
+    cn: m.competition,
+  };
+}
+function centre(m) {
+  const eleven = (side) => ({
+    f: m.lineups[side + "_formation"] || "",
+    ...Object.fromEntries(
+      ["xi", "subs"].map((k) => [
+        k,
+        (m.lineups[side + "_" + k] || []).map((p) => ({
+          n: p.name,
+          no: p.number,
+          ...(k === "xi" && { p: p.position }),
+          ...(p.captain && { c: true }),
+        })),
+      ]),
+    ),
+  });
+  return {
+    ...game(m),
+    round: m.round || "",
+    venue: [m.venue, m.venue_city].filter(Boolean).join(", "),
+    referee: m.referee || "",
+    ht:
+      m.status !== "upcoming" && m.home_ht_score != null
+        ? two(m.home_ht_score, m.away_ht_score)
+        : "",
+    events: (m.incidents || []).map((e) => ({
+      m: e.time,
+      k: e.type,
+      side: e.side,
+      ...(e.is_sub
+        ? { in: e.player_in, out: e.player_out }
+        : { n: e.player || "" }),
+      ...(e.is_goal && { sc: two(e.home_score, e.away_score) }),
+    })),
+    stats: (m.stats || []).map((s) => ({
+      l: s.label,
+      h: s.home + (s.suffix || ""),
+      a: s.away + (s.suffix || ""),
+      p: Math.round(s.home_pct),
+    })),
+    ...((m.periods || []).length && {
+      periods: m.periods.map((p) => ({ l: p.label, h: p.home, a: p.away })),
+    }),
+    lineups: m.lineups && {
+      h: eleven("home"),
+      a: eleven("away"),
+      sure: !!m.lineups.confirmed,
+    },
+  };
+}
+async function sportscore(path, params, keep) {
+  const r = await fetch(
+    "https://sportscore.com/api/v1/" +
+      path +
+      "/?" +
+      new URLSearchParams({ ...params, src: "atom" }),
+    {
+      headers: { "User-Agent": "AtomReader/2.0 (personal feed reader)" },
+      redirect: "manual",
+      cf: {
+        cacheEverything: true,
+        cacheTtlByStatus: { "200-299": keep, "400-599": 0 },
+      },
+      signal: AbortSignal.timeout(12000),
+    },
+  );
+  if (!r.ok) throw r;
+  return r.json();
+}
+async function sports(params, env) {
+  const get = (k) => params.get(k) || "",
+    sport = get("sport") || "football",
+    slug = (s) => /^[\w-]{1,90}$/.test(s),
+    bad = [400, {}];
+  if (!["football", "basketball", "cricket", "tennis"].includes(sport))
+    return bad;
+  const ask = (path, more, keep) =>
+    sportscore(path, { sport, ...more }, keep).catch((r) => {
+      if (r.status === 429)
+        throw {
+          wait: Math.min(
+            86400,
+            Math.max(900, +r.headers.get("retry-after") || 0),
+          ),
+        };
+      throw r;
+    });
+  if (params.has("live")) {
+    const d = await (sport === "football"
+      ? ask("football/live", {}, 30)
+      : ask("fixtures", { status: "live", limit: 200 }, 30));
+    return [200, { matches: d.matches.map(game) }];
+  }
+  if (params.has("day")) {
+    const from = +get("from"),
+      to = +get("to"),
+      names = get("day").split(",");
+    if (
+      !Number.isInteger(from) ||
+      !Number.isInteger(to) ||
+      to <= from ||
+      to - from > 1.1 * dayMs ||
+      names.length > 20 ||
+      !names.every(slug)
+    )
+      return bad;
+    // A day in Australia touches two UTC dates.
+    const dates = [from, to - 1]
+      .map((t) => new Date(t).toISOString().slice(0, 10))
+      .filter((d, i, all) => all.indexOf(d) === i);
+    const today = new Date().toISOString().slice(0, 10),
+      failed = new Set(),
+      found = new Map();
+    let wait;
+    // Three at a time: SportScore allows about fifteen requests a second.
+    const jobs = names.flatMap((n) => dates.map((date) => [n, date]));
+    async function next() {
+      for (let job; (job = jobs.shift());) {
+        const [n, date] = job;
+        if (wait) {
+          failed.add(n);
+          continue;
+        }
+        try {
+          const d = await ask(
+            "fixtures",
+            { date, limit: 200, ...(n !== "popular" && { competition: n }) },
+            date === today ? 60 : 1800,
+          );
+          for (const m of d.matches) {
+            const g = game(m);
+            if (
+              g.at >= from &&
+              g.at < to &&
+              (n !== "popular" || m.competition_popular)
+            )
+              found.set(g.id || g.slug + g.at, g);
+          }
+        } catch (e) {
+          failed.add(n);
+          wait = wait || e.wait;
+        }
+      }
+    }
+    await Promise.all([next(), next(), next()]);
+    if (failed.size === names.length) return wait ? [429, { wait }] : [502, {}];
+    return [
+      200,
+      {
+        matches: [...found.values()].sort((a, b) => a.at - b.at),
+        ...(failed.size && { failed: [...failed] }),
+        ...(wait && { wait }),
+      },
+    ];
+  }
+  const one = ["match", "table", "scorers", "team"].find((k) => params.has(k)),
+    name = get(one);
+  if (one) {
+    if (!slug(name)) return bad;
+    if (one === "match") {
+      const d = await ask(
+        "match",
+        { [sport === "football" ? "id" : "slug"]: name },
+        30,
+      );
+      return [200, centre(d.match)];
+    }
+    if (one === "table") {
+      const d = await ask("standings", { slug: name }, 300);
+      return [
+        200,
+        {
+          name: d.competition,
+          groups: (d.tables || []).map((g) => ({
+            g: g.group || "",
+            rows: g.rows.map((r) => ({
+              n: r.pos,
+              t: r.team,
+              k: r.team_slug,
+              p: r.p,
+              w: r.w,
+              d: r.d,
+              l: r.l,
+              gd: r.gd,
+              pts: r.pts,
+              f: r.form || "",
+              z: r.promo_name || "",
+              ...(r.win_pct && { pct: r.win_pct, gb: r.games_back }),
+            })),
+          })),
+        },
+      ];
+    }
+    if (one === "scorers") {
+      const stat = get("stat") || "goals";
+      if (!["goals", "assists"].includes(stat)) return bad;
+      const d = await ask("topscorers", { slug: name, stat, limit: 20 }, 3600);
+      return [
+        200,
+        {
+          list: (d.scorers || []).map((p) => ({
+            n: p.player,
+            t: p.team,
+            v: p[stat],
+            p: p.matches,
+          })),
+        },
+      ];
+    }
+    const d = await ask("team", { slug: name, limit: 12 }, 300);
+    return [
+      200,
+      {
+        name: d.team.name,
+        country: d.team.country || "",
+        matches: d.matches.map(game),
+        squad: (d.squad || []).map((p) => ({ n: p.name, p: p.position })),
+      },
+    ];
+  }
+  if (params.has("h2h")) {
+    const [team1, team2, more] = get("h2h").split(",");
+    if (!slug(team1) || !slug(team2 || "") || more !== undefined) return bad;
+    const d = await ask("h2h", { team1, team2, limit: 10 }, 3600);
+    return [
+      200,
+      {
+        one: d.summary.team1_wins,
+        two: d.summary.team2_wins,
+        draws: d.summary.draws,
+        matches: d.matches.map(game),
+      },
+    ];
+  }
+  const q = get("find").trim();
+  if (q.length < 2 || q.length > 60) return bad;
+  const d = await ask("search", { q }, 86400);
+  return [
+    200,
+    { teams: (d.teams || []).map((t) => ({ n: t.name, k: t.slug })) },
+  ];
+}
 const csp =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'self' https://www.tiktok.com https://www.instagram.com https://platform.twitter.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'self' https://www.tiktok.com https://platform.twitter.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 export default {
   async fetch(req, env) {
     const u = new URL(req.url),
@@ -325,7 +719,27 @@ export default {
     if (p === "/reddit") {
       if (!env.NEWS_KEY || req.headers.get("X-Atom-Key") !== env.NEWS_KEY)
         return send("Private", "text/plain", 403);
-      const [status, body] = await reddit(params).catch(() => [502, {}]);
+      const [status, body] = await reddit(params, env).catch(() => [502, {}]);
+      return send(JSON.stringify(body), "application/json", status);
+    }
+    // Your own likes, from TikTok's data export. See tiktok.mjs.
+    if (p === "/likes") {
+      if (!env.NEWS_KEY || req.headers.get("X-Atom-Key") !== env.NEWS_KEY)
+        return send("Private", "text/plain", 403);
+      const ids = ((env.TIKTOK_LIKES || "").match(/[0-9a-z]{13}/g) || []).map(
+        (s) =>
+          String(
+            [...s].reduce((n, c) => n * 36n + BigInt(parseInt(c, 36)), 0n),
+          ),
+      );
+      return send(JSON.stringify({ ids }), "application/json");
+    }
+    if (p === "/sports") {
+      if (!env.NEWS_KEY || req.headers.get("X-Atom-Key") !== env.NEWS_KEY)
+        return send("Private", "text/plain", 403);
+      const [status, body] = await sports(params, env).catch((e) =>
+        e.wait ? [429, { wait: e.wait }] : [e.status === 404 ? 404 : 502, {}],
+      );
       return send(JSON.stringify(body), "application/json", status);
     }
     if (p === "/feeds") {

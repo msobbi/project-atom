@@ -3,7 +3,6 @@
 |Service|Native in this build|Platform only or blocked|Approval, cost and trust boundary|
 |---|---|---|---|
 |TikTok|Local queue of explicit video IDs, single official player, previous/next|Actual For You, Following, search, profiles, likes, comments, favourites and account state belong on TikTok|No keys for [Player](https://developers.tiktok.com/docs/en/embed-player). [Login Kit](https://developers.tiktok.com/products/login-kit) grants scoped consent. [Display](https://developers.tiktok.com/docs/en/display-api-overview) lists a consenting creator’s public uploads. Neither grants a live recommendation feed.|
-|Instagram|Local creator and public post library, on-demand Instagram embed attempt|Personal feed, stories, Reels, saved items and interactions on Instagram|[Meta API](https://www.postman.com/meta/instagram/documentation/6yqw8pt/instagram-api) targets professional accounts. Reviewed permissions for third parties. Public embeds depend on author settings and oEmbed access, no private feed.|
 |X|Official search, local account library and public post widget attempt|Home tabs, trends, replies, bookmarks and media on X|[Pay per use](https://docs.x.com/x-api/getting-started/pricing), standard post reads listed at US$0.005 each. Developer project and user OAuth for reverse chronological timeline, distinct from algorithmic For You. Check [endpoint limits](https://docs.x.com/fundamentals/rate-limits) and remaining/reset headers before any integration.|
 |Reddit|Local community and thread bookmarks, community-scoped search, New, Top and classic website links|Home, subscriptions, popular, threads, votes, saved, profiles and media on Reddit|Obtain [explicit client approval](https://support.reddithelp.com/hc/en-us/articles/14945211791892-Developer-Platform-Accessing-Reddit-Data), app ID and registered redirect, OAuth and identifying user agent. [Eligible free access](https://support.reddithelp.com/hc/en-us/articles/16160319875092-Reddit-Data-API-Wiki) generally 100 queries/minute per OAuth client averaged over ten minutes. Terms and fees depend on approval.|
 |News|Chronological RSS reader, local selection, read history and bookmarks|Article body and subscriptions on publisher sites|Private noncommercial reading only. [Guardian RSS](https://www.theguardian.com/help/feeds). No paid API.|
@@ -18,7 +17,7 @@ A top-level handoff retains the best chance of first-party login, gestures, soun
 
 [Official TikTok player messages](https://developers.tiktok.com/docs/en/embed-player) are accepted only from the active frame and the exact TikTok origin. A frame load event alone cannot establish that media is playable. Use the video's own controls. Previous and Next replace the single frame. Closing, hiding or leaving removes it. External links navigate the current tab. Full public URLs are normalised locally without resolving short links, retaining query strings or transferring account data.
 
-Instagram public post display depends on the author's embed permissions and the service. X content uses a separate sandboxed widget document. Widget initialization and actual post display are different outcomes. Both views retain an Open link if rendering fails. Reddit discussions still require the official site. No unofficial API or proxy is used.
+Instagram public post display depends on the author's embed permissions and the service. X content uses a separate sandboxed widget document. Widget initialization and actual post display are different outcomes. Both views retain an Open link if rendering fails. No unofficial API or proxy is used.
 
 ## X post rendering, resolved after RC2
 
@@ -67,4 +66,53 @@ Posts and comments come from [Open RSS](https://openrss.org/feeds), a nonprofit 
 - A new feed is built on first request and can take four tries, more when the community name is in the wrong case. The reader retries a few times, then keeps what it has.
 - Not available: votes, scores, comment counts, replies as a tree, videos, sign-in. Comments are the most recent ones the feed holds, about ten.
 - Photos load from Reddit's image hosts only when a post is opened. That loading has not been verified against the real hosts.
-- There is no second live provider. When Open RSS fails, saved posts remain and every post still links to Reddit.
+- Superseded the same day: NewsBlur is now asked first. See below.
+
+## Reddit providers, 31 December 2026
+
+The Worker keeps an ordered list of providers. Each returns the same post and comment shape, so one can be added or removed without touching the reader. A provider that asks for a wait is skipped until it ends, and the next one is asked.
+
+|Order|Provider|State|
+|---|---|---|
+|1|[NewsBlur](https://newsblur.com/api)|Built. Used once a session is stored as the Worker secret NEWSBLUR_SESSION.|
+|2|[Open RSS](https://openrss.org/)|Built. Answers a home connection but refused the hosted Worker.|
+|-|[Manifold](https://www.manifoldmcp.com/apis/reddit)|Tested, not built in. See below.|
+|3|Saved posts|Shown with the time they were last updated.|
+
+NewsBlur:
+
+- Every feed needs a signed-in reader, so one free account is needed. Run `node newsblur.mjs <wrangler folder>` once. It signs in through the documented /api/login, reads each community once with Atom's own code, then stores the session, not the password. Registering an app for OAuth needs a paid plan.
+- [Guidelines](https://newsblur.com/api): cite NewsBlur, no advertising, do not hammer the servers. Posts name their source, and a community is asked again after 30 minutes at the earliest.
+- NewsBlur [reads Reddit through RedListen](https://forum.newsblur.com/t/reddit-rss-feeds-are-back-on-newsblur/13966), about hourly. Quiet communities get every post, the busiest a share. Hot and Top return the same as New, so the reader hides sorting for these posts.
+- Best of today. NewsBlur sends no votes and its Top feed is the newest posts, so a true ranking is not possible. The Worker reads up to 60 posts and sends 20: the last 24 hours first, and posts with a photo or a story ahead of text only. Checked against votes in one Manifold sample: such posts beat text posts in 74% of r/soccer pairs and 97% of r/movies pairs. The other three had too few posts to tell. The mixed feed shows only the last 24 hours, one community also shows older posts, and New behind ••• is plain newest first. Open RSS, when it answers, gives Reddit's real Top today.
+- A free account follows up to 64 sites. A missing community is followed on first use. A thread is followed only while its comments are read, then removed.
+- The formats were taken from NewsBlur's [open source server](https://github.com/samuelclay/NewsBlur). Votes and comment counts are not in the feed.
+- Live check, 31 December 2026: 20 real posts from each of the five communities, and real comments on a r/soccer thread. The newest posts were 2 to 17 hours old: r/TeslaAustralia 2.5, r/psg 3.5, r/movies 8, r/apple 13, r/soccer 17. Newer posts existed on Reddit, so NewsBlur trails behind for busy communities. Photo addresses were present, and their loading was not checked.
+- A wait stored by the earlier version belonged to Open RSS and stopped every provider. It now holds Open RSS only.
+
+Manifold: a trial call returned 56 real posts from all five communities, the newest two minutes old, for an estimated 5 credits. It is left out for three reasons. Its terms license the service for internal business purposes and forbid building a product that makes the data available to others. Posts carry no photos. The free 250 credits a month cover about 50 refreshes of five communities. Ask Manifold before adding it.
+
+## Instagram, removed 31 December 2026
+
+Meta's [Instagram API](https://developers.facebook.com/docs/instagram-platform/) serves professional accounts and has no home feed. Its public creator grids open Instagram when a post is tapped, and the personal feed refuses framing. Private APIs and stored logins were ruled out. Sports took its place. README.md has the reasons.
+
+## SportScore, 31 December 2026
+
+Checked with real answers from a Mac and from Cloudflare. [Developer pages](https://sportscore.com/developers/), [football API](https://sportscore.com/football-api/), [terms](https://sportscore.com/terms/).
+
+- Free, no key or card. A visible, followable "Powered by SportScore" link is required on every screen with its data. Name the program in the User-Agent. About 10,000 requests a day and 15 a second per address.
+- One competition per fixtures request. The unfiltered list stops at 200 matches and left out Ligue 1 on a busy Saturday, so each competition is asked separately. Thirty at once lost competitions. Three at a time did not. An uncached day takes about 3 seconds, and the last one is shown meanwhile.
+- An Australian day covers two UTC dates, so both are asked for.
+- Line-ups give a line (goalkeeper, defence, midfield, forward) and shirt number, not positions on the pitch. Atom places players by line and says so. Many matches have no line-up, events or statistics.
+- Events and statistics can disagree with each other in SportScore's own data. Atom shows both as sent. Squads can list a player twice under two spellings.
+- Outside football a match is looked up by team names, which can return another meeting. Atom compares the start time and shows no details when it differs. Cricket has scores and results but no scorecards or series tables. Basketball has quarters, statistics and tables. Tennis has fixtures and results.
+- Badges are 1500 pixel images, about 9 MB each once decoded, so none are shown.
+
+## Personalised TikTok, 31 December 2026
+
+- No official permission returns For You, Following, likes or saves. [Login Kit](https://developers.tiktok.com/products/login-kit) and the [scope list](https://developers.tiktok.com/doc/tiktok-api-scopes) cover profile details and the user's own public videos. [Display API](https://developers.tiktok.com/doc/display-api-overview) is the same.
+- [TikTok-Api](https://github.com/davidteather/TikTok-Api) states it has no user-authenticated routes. It needs Python, an automated browser and a cookie from tiktok.com, so it would also need a computer running.
+- tiktok.com refuses to be framed, so For You cannot appear inside Atom. Working around that is not acceptable.
+- Practical answer: open tiktok.com/foryou as a full page. TikTok's own [QR sign-in](https://www.tiktok.com/login/qrcode) is scanned with a phone, so nothing is typed in the car. Whether it works and stays signed in on MCU2 needs the car.
+- [Data Portability API](https://developers.tiktok.com/doc/data-portability-api-get-started) can export likes and favourites but needs two approvals, about 3 to 4 weeks. The manual export needs none. tiktok.mjs reads that file. It has only been tested with sample data, since no real export was available.
+- Atom For You plays public videos in TikTok's official player. The accounts were read once from their public embed pages, so new uploads do not appear by themselves. The player shows captions, creator, and like and comment counts, but not the comments.

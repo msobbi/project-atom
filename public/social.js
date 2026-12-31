@@ -14,19 +14,23 @@ import {
 } from "./atom.js";
 import { item } from "./library.js";
 import * as list from "./list.js";
-import { feed, picks, creators } from "./feed.js";
+import { feed, picks, load, topics, interests, taste } from "./feed.js";
 // First-run channels. Public playlists and creators, never presented as For You.
 const starters = {
-  tiktok: Object.keys(creators),
-  instagram: ["biteswithlily", "melbfoodieee", "9news", "mkbhd"],
+  tiktok:
+    "@biteswithlily @carterpcs @sarg_poutoa @1hourlunchbreak @selenaeats2much @meimuks @zach.eatss @nickandhelmi @melbfoodieee @keith_lee125 @tommywinkler @sydneyfoodboy @kingschratz @sarah.slurps".split(
+      " ",
+    ),
   reddit: ["r/soccer", "r/apple", "r/psg", "r/movies", "r/TeslaAustralia"],
 };
-function reddit() {
+// Sports and Reddit each open on their own file.
+function reader() {
   let stop,
     gone = false;
   const library = () => open(true);
-  main.innerHTML = page("Reddit") + '<p role="status">Loading…</p>';
-  import("/reddit.js")
+  const title = apps[names.indexOf(route)];
+  main.innerHTML = page(title) + '<p role="status">Loading…</p>';
+  import("/" + route + ".js")
     .catch(() => 0)
     .then((m) => {
       if (gone) return;
@@ -37,7 +41,10 @@ function reddit() {
             library,
             starters.reddit,
           )
-        : library();
+        : route === "reddit"
+          ? library()
+          : ($("main p").textContent = "Sports could not load. Try again.") &&
+            0;
     });
   return () => {
     gone = true;
@@ -45,42 +52,42 @@ function reddit() {
   };
 }
 export function open(library) {
-  // Reddit opens on its feed. Its library is this screen, one tap away.
-  if (route === "reddit" && !library) return reddit();
+  // Reddit's library is this screen, one tap away.
+  if (/sp|dd/.test(route) && !library) return reader();
   const app = route,
     tt = app === "tiktok",
-    ig = app === "instagram",
     rd = app === "reddit",
     x = app === "x",
     base = "https://" + (x ? "" : "www.") + app + ".com/",
     key = "list." + app,
     title = apps[names.indexOf(app)];
   const paths = tt
-    ? { "For You": "foryou", Following: "following", Explore: "explore" }
-    : ig
-      ? { Reels: "reels/", "Feed & Stories": "", Explore: "explore/" }
-      : rd
-        ? {
-            Home: "",
-            Popular: "r/popular/",
-            Saved: "user/me/saved/",
-            Technology: "r/technology/",
-            Australia: "r/australia/",
-          }
-        : {
-            "Home & Following": "home",
-            Trending: "explore/tabs/trending",
-            Bookmarks: "i/bookmarks",
-            Technology: "search?q=technology",
-            News: "search?q=news",
-          };
+    ? {
+        "For You": "foryou",
+        "Sign in by phone": "login/qrcode",
+        Following: "following",
+        Explore: "explore",
+      }
+    : rd
+      ? {
+          Home: "",
+          Popular: "r/popular/",
+          Saved: "user/me/saved/",
+          Technology: "r/technology/",
+          Australia: "r/australia/",
+        }
+      : {
+          "Home & Following": "home",
+          Trending: "explore/tabs/trending",
+          Bookmarks: "i/bookmarks",
+          Technology: "search?q=technology",
+          News: "search?q=news",
+        };
   const hint = tt
     ? "Playlist or video link, or @creator"
-    : ig
-      ? "@creators, posts or Reel links"
-      : rd
-        ? "r/community or thread link"
-        : "Post link or @account";
+    : rd
+      ? "r/community or thread link"
+      : "Post link or @account";
   const suggested = (starters[app] || []).map((raw) => item(app, raw));
   let list = get(key, starters[app] || [])
       .map((raw) => item(app, raw))
@@ -109,27 +116,28 @@ export function open(library) {
       .map(([n, p], i) => link(n + " ↗", base + p, !i))
       .join("") +
     '</div><form class="row" id="search"><input required maxlength="100" aria-label="Search" placeholder="' +
-    (ig ? "Instagram username" : "Search " + title) +
-    '"><button>' +
-    (ig ? "Profile" : "Search") +
-    ' ↗</button></form><small id="hint">' +
-    (tt ? "For You uses your TikTok session. " : "") +
-    "Sign in on " +
+    "Search " +
     title +
-    ". Return with browser Back.</small></section><section><h2>" +
+    '"><button>Search ↗</button></form><small id="hint">' +
     (tt
-      ? "Your channels"
-      : ig
-        ? "Creators & Reels"
-        : rd
-          ? "Communities & threads"
-          : "Accounts & posts") +
-    '</h2><form class="row" id="add"><input required maxlength="350" aria-label="' +
+      ? "Your real For You opens on TikTok. Sign in there once: scan the code with your phone. "
+      : "Sign in on " + title + ". ") +
+    "Return with browser Back.</small></section><section><h2>" +
+    (tt ? "Atom For You" : rd ? "Communities & threads" : "Accounts & posts") +
+    "</h2>" +
+    (tt ? '<div id="taste" class="quiet"></div>' : "") +
+    '<form class="row" id="add"><input required maxlength="350" aria-label="' +
     hint +
     '" placeholder="' +
     hint +
     '"><button>Save</button></form><p id="msg" role="status"></p><div id="queue"></div></section></div><div id="player"></div>';
   function draw() {
+    if (tt)
+      $("#taste").innerHTML =
+        topics()
+          .map((n) => btn(n, "like:" + n, interests().includes(n)))
+          .join("") +
+        (taste().saves.length ? btn("Saved videos ›", "saved") : "");
     $("#queue").innerHTML =
       list
         .map(
@@ -145,20 +153,16 @@ export function open(library) {
                 link("Top today ↗", url(o) + "top/?t=day") +
                 btn("Search here", "scope" + i) +
                 "</div>"
-              : o.profile
-                ? link("Reels ↗", url(o) + "reels/")
-                : rd
-                  ? link("Classic ↗", "https://old.reddit.com/" + o.path)
-                  : "") +
+              : rd
+                ? link("Classic ↗", "https://old.reddit.com/" + o.path)
+                : "") +
             "</div>",
         )
         .join("") +
       (list.length
         ? ""
         : "<small>Saved on this device. " +
-          (tt
-            ? "Only public creators and videos appear here."
-            : "Add a link or name above.") +
+          "Add a link or name above." +
           "</small>") +
       (suggested.some((s) => !list.some((o) => o.id === s.id))
         ? '<div class="row">' +
@@ -172,15 +176,6 @@ export function open(library) {
     e.preventDefault();
     let q = e.target.elements[0].value.trim();
     if (!q) return;
-    if (ig) {
-      let o = item(app, q);
-      if (!o || !o.profile) {
-        $("#hint").textContent = "Enter a valid Instagram username.";
-        return;
-      }
-      location.href = url(o);
-      return;
-    }
     location.href =
       base +
       (rd
@@ -314,11 +309,7 @@ export function open(library) {
         if (frame) {
           clearTimeout(timer);
           if ($("#loading").textContent === "Loading…")
-            status(
-              o.profile
-                ? "Tap a post to open it on Instagram."
-                : "Use Open if the post is unavailable.",
-            );
+            status("Use Open if the post is unavailable.");
         }
       };
       $(".screen").append(frame);
@@ -366,8 +357,18 @@ export function open(library) {
       persist();
       draw();
     }
+    if (tt && a.startsWith("like:")) {
+      const n = a.slice(5),
+        on = interests();
+      save(
+        "interests",
+        on.includes(n) ? on.filter((x) => x !== n) : on.concat(n),
+      );
+      draw();
+    }
+    if (a === "saved") return stream.open({ id: a });
     if (tt && a.startsWith("play")) return stream.open(list[+a.slice(4)]);
-    if (tt && ["retry", "toggle", "mute"].includes(a)) return stream.act(a);
+    if (tt && /^(retry|toggle|mute|heart|keep)$/.test(a)) return stream.act(a);
     if (a.startsWith("play")) {
       queue = list.filter((o) => o.player);
       show(queue.indexOf(list[+a.slice(4)]));
@@ -412,9 +413,14 @@ export function open(library) {
   // Open on content. The library is one tap away.
   const ready = mode !== "Data Saver" && navigator.onLine;
   queue = list.filter((o) => o.player);
-  if (tt) {
-    if (ready && list.some(playable)) stream.open();
-  } else if (queue.length && ready)
+  let gone = false;
+  if (tt)
+    load().then(() => {
+      if (gone) return;
+      draw();
+      if (ready && stream.ready()) stream.open();
+    });
+  else if (queue.length && ready)
     show(
       Math.max(
         0,
@@ -422,6 +428,7 @@ export function open(library) {
       ),
     );
   return () => {
+    gone = true;
     clear();
     if (tt) stream.stop();
     for (const [target, event, fn] of events)

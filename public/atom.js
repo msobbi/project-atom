@@ -23,11 +23,11 @@ export function setMode(value) {
 }
 const $ = (s) => document.querySelector(s),
   main = $("main"),
-  apps = ["TikTok", "Instagram", "X", "Reddit", "News"],
+  apps = ["TikTok", "Sports", "X", "Reddit", "News"],
   names = apps.map((a) => a.toLowerCase());
 const icons = [
   '<path id="music" d="M55 9h14q2 18 20 20v15q-12 0-20-6v29a25 25 0 1 1-29-25v16a10 10 0 1 0 15 9Z"/>',
-  '<g stroke="currentColor" fill="none" stroke-width="8"><rect x="6" y="6" width="88" height="88" rx="26"/><circle cx="50" cy="50" r="21"/></g><circle cx="75" cy="25" r="6"/>',
+  '<circle cx="50" cy="50" r="43" stroke="currentColor" fill="none" stroke-width="7"/><path d="M50 31l18 13-7 21H39l-7-21Z"/><path stroke="currentColor" stroke-width="6" d="M50 33V9M66 45l24-8M60 63l14 21M40 63L26 84M34 45l-24-8"/>',
   '<path fill-rule="evenodd" d="M5 7h27l23 31L82 7h9L59 44l36 49H68L43 59 14 93H5l34-40Zm13 7 54 72h10L28 14Z"/>',
   '<path d="M48 35l7-21 20 5" stroke="white" stroke-width="4" fill="none"/><circle cx="76" cy="19" r="7"/><circle cx="15" cy="48" r="10"/><circle cx="85" cy="48" r="10"/><ellipse cx="50" cy="58" rx="38" ry="26"/><g fill="#242424"><circle cx="35" cy="55" r="6"/><circle cx="65" cy="55" r="6"/><path d="M36 68q14 9 28 0" stroke="#242424" stroke-width="4" stroke-linecap="round" fill="none"/></g>',
   '<path fill-rule="evenodd" d="M5 12h76v65q0 7 7 10H16Q5 87 5 76Zm11 13v9h53v-9Zm0 20v27h23V45Zm31 0v6h22v-6Zm0 11v6h22v-6Zm0 11v6h22v-6ZM88 31h8v44q0 8-4 9-4-1-4-9Z"/>',
