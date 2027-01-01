@@ -64,6 +64,10 @@ test("shipped page size and script policy", async () => {
   total = gzipSync(await r.text()).length;
   console.log(total + " gzip bytes for Reddit");
   assert.ok(total < 4000);
+  r = await packed.fetch(new Request("https://localhost/x.js"), {});
+  total = gzipSync(await r.text()).length;
+  console.log(total + " gzip bytes for X");
+  assert.ok(total < 6000);
 });
 test("all samples present", () => {
   for (let h of [360, 480, 720, 1080])
@@ -1063,4 +1067,712 @@ test("imported likes stay behind the access code", async () => {
     await (await request("/likes", secret[0], { NEWS_KEY: "test" })).json(),
     { ids: [] },
   );
+});
+test("the X checker understands every way a token can be written", async () => {
+  const { recipe } = await import("./xfeeds.mjs");
+  const to = (text, lead) => recipe(text, lead).ask("x.com/PSG_English");
+  const feed = "https://openrss.org/feed/x.com/PSG_English";
+  // A whole address, whatever feed it was written for.
+  for (const site of [
+    "x.com/Tesla",
+    "feed/x.com/Tesla",
+    "www.reddit.com/r/psg",
+  ])
+    assert.equal(
+      to("https://openrss.org/" + site + "?key=pretend123").url,
+      feed + "?key=pretend123",
+    );
+  assert.equal(
+    to(" openrss.org/pretend123/x.com/Tesla ").url,
+    "https://openrss.org/pretend123/x.com/PSG_English",
+  );
+  assert.deepEqual(to("https://me:pretend123@openrss.org/x.com/Tesla"), {
+    url: feed,
+    headers: { Authorization: "Basic " + btoa("me:pretend123") },
+  });
+  // Only the part to add.
+  assert.equal(to("?key=pretend123").url, feed + "?key=pretend123");
+  assert.equal(to("key=pretend123").url, feed + "?key=pretend123");
+  assert.deepEqual(to("Authorization: Bearer pretend123"), {
+    url: feed,
+    headers: { Authorization: "Bearer pretend123" },
+  });
+  // The token alone needs the words that go before it.
+  assert.equal(recipe("pretend123"), null);
+  assert.equal(to("pretend123", "?key=").url, feed + "?key=pretend123");
+  assert.equal(to("pretend123", "X-Token:").headers["X-Token"], "pretend123");
+  // No token, or another site: never sent.
+  for (const bad of [
+    "",
+    "https://openrss.org/x.com/Tesla",
+    "https://example.com/x.com/Tesla?key=pretend123",
+    "http://openrss.org/x.com/Tesla?key=pretend123",
+  ])
+    assert.throws(() => recipe(bad));
+});
+test("the X checker reads dates honestly and never shows the token", async () => {
+  const { recipe, read, check } = await import("./xfeeds.mjs");
+  const now = Date.parse("2027-01-01T06:00:00Z");
+  const atom =
+    '<feed><link href="https://openrss.org/feed/x.com/a?key=pretend123"/><entry><title>Old &amp; gone</title><published>2024-01-01T00:00:00Z</published></entry><entry><title>New</title><updated>2027-01-01T05:00:00Z</updated></entry></feed>';
+  assert.deepEqual(
+    read(atom).map((p) => p.title),
+    ["New", "Old & gone"],
+  );
+  assert.equal(
+    read(
+      "<rss><item><title><![CDATA[Hi]]></title><pubDate>Fri, 01 Jan 2027 05:00:00 GMT</pubDate></item></rss>",
+    )[0].title,
+    "Hi",
+  );
+  const asked = [];
+  const run = (reply, names = ["a", "b"]) =>
+    check(recipe("?key=pretend123"), names, {
+      now,
+      pause: 0,
+      fetch: async (url, options) => {
+        asked.push([url, options.redirect]);
+        return reply();
+      },
+    });
+  const good = await run(() => new Response(atom));
+  assert.equal(good.recent, 2);
+  assert.match(good.lines[0], /@a: 2 posts, newest 1 hour old/);
+  assert(!JSON.stringify(good).includes("pretend123"));
+  assert(asked.every(([, r]) => r === "manual"));
+  // A refusal stops at once and is not reported as working.
+  asked.length = 0;
+  const no = await run(() => new Response("<html>", { status: 503 }));
+  assert.equal(no.recent, 0);
+  assert.equal(asked.length, 1);
+  assert.match(no.lines[0], /503/);
+  // The token never follows a redirect to another site.
+  asked.length = 0;
+  await run(
+    () =>
+      new Response(null, {
+        status: 302,
+        headers: { Location: "https://example.com/?key=pretend123" },
+      }),
+  );
+  assert(asked.every(([u]) => u.startsWith("https://openrss.org/")));
+  // Old posts count as old.
+  const old = await run(() => new Response(atom.replace(/2027/g, "2025")));
+  assert.equal(old.recent, 0);
+});
+test("the X checker needs only one hidden paste", async () => {
+  const { guesses, find } = await import("./xfeeds.mjs");
+  const urls = (text) => guesses(text).map((r) => r.ask("x.com/a").url);
+  const token = "pretend0123456789abcdef";
+  // The token alone, with or without other lines around it.
+  for (const text of [
+    token,
+    "Your token\n\n" + token + "\n",
+    "Token: " + token,
+  ]) {
+    assert.deepEqual(urls(text), [
+      "https://openrss.org/feed/x.com/a?token=" + token,
+    ]);
+  }
+  // A whole email: what it shows is tried first.
+  assert.equal(
+    urls(
+      "Hi! Add it like this: https://openrss.org/x.com/Tesla?auth=" +
+        token +
+        ".\nThanks",
+    )[0],
+    "https://openrss.org/feed/x.com/a?auth=" + token,
+  );
+  assert.equal(
+    urls("Add ?auth=" + token + " to the end of a feed.")[0],
+    "https://openrss.org/feed/x.com/a?auth=" + token,
+  );
+  // Nothing that looks like a token, and no other site's links.
+  assert.deepEqual(guesses("hello there"), []);
+  assert(
+    !urls("https://example.com/x.com/a?u=" + token).some((u) =>
+      u.includes("example"),
+    ),
+  );
+  // Each way is tried once on an account that needs the token.
+  const asked = [];
+  const both = "?auth=" + token + "\n" + token;
+  const found = await find(guesses(both), "a", {
+    pause: 0,
+    fetch: async (url) => {
+      asked.push(url);
+      return url.includes("?token=")
+        ? new Response(
+            "<item><title>Hi</title><pubDate>Fri, 01 Jan 2027 05:00:00 GMT</pubDate></item>",
+          )
+        : new Response("", { status: 503 });
+    },
+  });
+  assert.equal(
+    found.ask("x.com/a").url,
+    "https://openrss.org/feed/x.com/a?token=" + token,
+  );
+  assert.equal(asked.length, 2);
+  assert.equal(
+    await find(guesses(token), "a", {
+      pause: 0,
+      fetch: async () => new Response("", { status: 503 }),
+    }),
+    null,
+  );
+});
+// X posts, in the shape Open RSS sends them.
+const tweet = (n, html, by = "PSG_English") =>
+  "<item><description><![CDATA[" +
+  html +
+  "]]></description><title><![CDATA[" +
+  html.slice(0, 40) +
+  "…]]></title><pubDate>Thu, 31 Dec 2026 1" +
+  n +
+  ":00:00 GMT</pubDate><link><![CDATA[https://x.com/" +
+  by +
+  "/status/21383670523394297" +
+  n +
+  "]]></link><dc:creator><![CDATA[" +
+  by +
+  "]]></dc:creator></item>";
+const xFeed = (...items) =>
+  '<rss version="2.0"><channel><title><![CDATA[Paris Saint-Germain (@PSG_English)]]></title><description><![CDATA[Official account &amp; news]]></description>' +
+  items.join("") +
+  "</channel></rss>";
+const short = (id) =>
+  '<a href="https://t.co/' + id + '">https://t.co/' + id + "</a>";
+const photo = (id) =>
+  '<br /><br /><img src="https://pbs.twimg.com/media/' + id + '.jpg" />';
+const keyed = [secret[0], { ...secret[1], OPENRSS_TOKEN: "pretend" }];
+test("X is private and only asks Open RSS for well-formed accounts", async (t) => {
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (url, o) => {
+    asked.push(url);
+    assert.equal(o.redirect, "manual");
+    assert.match(
+      o.headers["User-Agent"],
+      /^AtomReader\/\S+ \(personal feed reader\)$/,
+    );
+    return new Response(xFeed(tweet(1, "Hi")));
+  });
+  assert.equal((await request("/x?u=PSG_English")).status, 403);
+  for (const bad of [
+    "",
+    "?u=",
+    "?u=a/b",
+    "?u=../x",
+    "?u=sixteen_letters_",
+    "?u=a%26b",
+  ])
+    assert.equal((await request("/x" + bad, ...keyed)).status, 400, bad);
+  assert.equal(asked.length, 0);
+  assert.equal((await request("/x?u=PSG_English", ...keyed)).status, 200);
+  assert.deepEqual(asked, [
+    "https://openrss.org/feed/x.com/PSG_English?token=pretend",
+  ]);
+  // Without a token Open RSS refuses a hosted reader, so it is not asked.
+  asked.length = 0;
+  const r = await request("/x?u=PSG_English", ...secret);
+  assert.deepEqual([r.status, await r.json()], [424, { setup: true }]);
+  assert.equal(asked.length, 0);
+});
+test("X posts keep their words, photos and time, and nothing unsafe", async (t) => {
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response(
+        xFeed(
+          tweet(
+            5,
+            "Next goal wins &amp; more.<br /><br />&lt;b&gt;Really&lt;/b&gt; " +
+              short("abc") +
+              photo("Ha1") +
+              photo("Ha-2_x"),
+          ),
+          tweet(4, "Watch this " + short("vid")),
+          tweet(3, "@someone Holiday break"),
+          tweet(
+            2,
+            "Read " +
+              short("one") +
+              " first" +
+              '<img src="https://evil.example/a.jpg" /><script>bad()</script>',
+          ),
+          tweet(1, "Not theirs").replace(
+            "https://x.com/",
+            "https://evil.example/",
+          ),
+        ),
+        { headers: { "cache-control": "public,max-age=22283", age: "283" } },
+      ),
+  );
+  const body = await (await request("/x?u=PSG_English", ...keyed)).json();
+  assert.equal(body.name, "Paris Saint-Germain");
+  assert.equal(body.bio, "Official account & news");
+  assert.equal(body.wait, 22000);
+  assert.deepEqual(body.posts, [
+    {
+      id: "213836705233942975",
+      by: "PSG_English",
+      date: Date.parse("2026-12-31T15:00:00Z"),
+      text: "Next goal wins & more.\n\n<b>Really</b>",
+      images: [
+        "https://pbs.twimg.com/media/Ha1.jpg",
+        "https://pbs.twimg.com/media/Ha-2_x.jpg",
+      ],
+    },
+    {
+      id: "213836705233942974",
+      by: "PSG_English",
+      date: Date.parse("2026-12-31T14:00:00Z"),
+      text: "Watch this",
+      more: true,
+    },
+    {
+      id: "213836705233942973",
+      by: "PSG_English",
+      date: Date.parse("2026-12-31T13:00:00Z"),
+      text: "@someone Holiday break",
+      reply: true,
+    },
+    {
+      id: "213836705233942972",
+      by: "PSG_English",
+      date: Date.parse("2026-12-31T12:00:00Z"),
+      text: "Read https://t.co/one first",
+    },
+  ]);
+});
+test("the Open RSS token goes only to Open RSS and never to the browser", async (t) => {
+  const token = "pretend0123456789",
+    asked = [];
+  const env = { NEWS_KEY: "test", OPENRSS_TOKEN: token };
+  let reply;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    asked.push(url);
+    return reply(url);
+  });
+  const ask = (path) => request(path, secret[0], env);
+  reply = () =>
+    new Response(
+      xFeed(tweet(1, "Hi")).replace(
+        "<channel>",
+        "<channel><atom:link href='https://openrss.org/feed/x.com/a?token=" +
+          token +
+          "'/>",
+      ),
+    );
+  let r = await ask("/x?u=PSG_English");
+  assert.equal(
+    asked[0],
+    "https://openrss.org/feed/x.com/PSG_English?token=" + token,
+  );
+  assert(!(JSON.stringify([...r.headers]) + (await r.text())).includes(token));
+  // Reddit's second provider is the same service.
+  asked.length = 0;
+  await ask("/reddit?r=soccer&sort=top");
+  assert.equal(
+    asked[0],
+    "https://openrss.org/feed/www.reddit.com/r/soccer/top/?t=day&token=" +
+      token,
+  );
+  // A corrected address keeps one token. Another site gets none.
+  asked.length = 0;
+  reply = (url) =>
+    asked.length === 1
+      ? new Response(null, {
+          status: 301,
+          headers: { Location: url.replace("psg_english", "PSG_English") },
+        })
+      : new Response(xFeed(tweet(1, "Hi")));
+  assert.equal((await ask("/x?u=psg_english")).status, 200);
+  assert.equal(
+    asked[1],
+    "https://openrss.org/feed/x.com/PSG_English?token=" + token,
+  );
+  for (const to of [
+    "https://evil.example/",
+    "https://openrss.org/feed/www.reddit.com/r/psg/",
+  ]) {
+    asked.length = 0;
+    reply = () =>
+      new Response(null, {
+        status: 302,
+        headers: { Location: to + "?token=" + token },
+      });
+    r = await ask("/x?u=PSG_English");
+    assert.equal(r.status, 502);
+    assert.equal(asked.length, 1);
+  }
+});
+test("X says plainly when it must wait, needs the token or has nothing", async (t) => {
+  let reply;
+  t.mock.method(globalThis, "fetch", async () => reply);
+  const ask = async () => {
+    const r = await request("/x?u=PSG_English", ...keyed);
+    return [r.status, await r.json()];
+  };
+  reply = new Response("", { status: 429, headers: { "Retry-After": "300" } });
+  assert.deepEqual(await ask(), [429, { wait: 300 }]);
+  reply = new Response("", { status: 503, headers: { "Retry-After": "3600" } });
+  assert.deepEqual(await ask(), [429, { wait: 3600 }]);
+  reply = new Response('<form action="/feed/token" method="POST">', {
+    status: 503,
+  });
+  assert.deepEqual(await ask(), [424, {}]);
+  reply = new Response("", { status: 404 });
+  assert.deepEqual(await ask(), [404, {}]);
+  reply = new Response("<rss><generating>true</generating></rss>", {
+    headers: { "cache-control": "max-age=4" },
+  });
+  assert.deepEqual((await ask())[1].preparing, true);
+  t.mock.method(globalThis, "fetch", async () => {
+    throw Error("down");
+  });
+  assert.deepEqual(await ask(), [502, {}]);
+});
+const weirPost = (id, by, date, text = "Hello") => ({
+    id,
+    text,
+    createdAt: date,
+    author: { username: by, name: by },
+    media: [],
+    quotedPost: null,
+  }),
+  weirNow = Date.parse("2027-01-01T00:00:00Z"),
+  weirUsage = (more = {}) =>
+    Response.json({
+      data: {
+        available: 2000,
+        freeGrant: { granted: 2000, remaining: 2000, resetsAt: "2027-02-01" },
+        ...more,
+      },
+    });
+test("The Weir checker proves recent posts within a small, fixed cost", async () => {
+  const { check } = await import("./weir.mjs"),
+    calls = [],
+    key = "weir_live_pretend0000";
+  const seen = await check(key, {
+    now: weirNow,
+    pause: 0,
+    fetch: async (url, options) => {
+      calls.push([url, options]);
+      return url.endsWith("/usage")
+        ? weirUsage()
+        : Response.json({
+            data: [
+              weirPost("2", "PSG_English", "2026-12-31T23:00:00Z", key),
+              weirPost("1", "Tesla", "2026-12-27T00:00:00Z"),
+            ],
+          });
+    },
+  });
+  assert.equal(seen.ok, true);
+  assert.equal(seen.posts.length, 4);
+  const searches = calls.filter(([u]) => u.endsWith("/v1/x/search"));
+  assert.equal(searches.length, 2);
+  for (const [url, { headers, body, redirect }] of searches) {
+    assert.equal(url, "https://api.weirapp.io/v1/x/search");
+    assert.equal(redirect, "manual");
+    assert.equal(headers.Authorization, "Bearer " + key);
+    const asked = JSON.parse(body);
+    assert.ok(asked.fromUsers.length <= 10 && asked.limit === 20);
+    assert.equal(asked.sort, "latest");
+  }
+  assert.doesNotMatch(seen.lines.join("\n"), /pretend0000/);
+  assert.match(seen.lines.join("\n"), /@PSG_English.*1 hour old/);
+});
+test("The Weir checker refuses sample keys, old posts and paid credits", async () => {
+  const { check } = await import("./weir.mjs");
+  let asked = 0;
+  const run = (key, usage, posts) =>
+    check(key, {
+      now: weirNow,
+      pause: 0,
+      fetch: async (url) => {
+        asked++;
+        return url.endsWith("/usage") ? usage() : posts();
+      },
+    });
+  const fresh = () =>
+      Response.json({ data: [weirPost("2", "Tesla", "2026-12-31T23:00:00Z")] }),
+    stale = () =>
+      Response.json({ data: [weirPost("2", "Tesla", "2026-11-01T00:00:00Z")] });
+  // Test keys answer with samples, which must never pass as live posts.
+  assert.equal((await run("weir_test_abcdefgh", weirUsage, fresh)).ok, false);
+  assert.equal((await run("hello", weirUsage, fresh)).ok, false);
+  assert.equal(asked, 0);
+  const live = "weir_live_pretend0000";
+  assert.equal((await run(live, weirUsage, stale)).ok, false);
+  asked = 0;
+  const none = await run(live, () => weirUsage({ freeGrant: null }), fresh);
+  assert.deepEqual([none.ok, asked], [false, 1]);
+});
+test("The Weir checker waits when told to, then gives up", async () => {
+  const { check } = await import("./weir.mjs"),
+    run = async (fails, status = 503) => {
+      let searches = 0;
+      const seen = await check("weir_live_pretend0000", {
+        now: weirNow,
+        pause: 0,
+        fetch: async (url) =>
+          url.endsWith("/usage")
+            ? weirUsage()
+            : ++searches <= fails
+              ? new Response("{}", { status, headers: { "Retry-After": "0" } })
+              : Response.json({
+                  data: [weirPost("2", "Tesla", "2026-12-31T23:00:00Z")],
+                }),
+      });
+      return [seen.ok, searches, seen.busy];
+    };
+  assert.deepEqual(await run(2), [true, 4, 2]);
+  assert.deepEqual(await run(99), [false, 4, 4]);
+  // Out of credits is final, so it is asked once.
+  assert.deepEqual(await run(99, 402), [false, 1, 0]);
+});
+
+// The shape of a real answer from Weir, checked on 1 January 2027.
+const found = (id, by, more = {}) => ({
+    id,
+    text: "Hello",
+    createdAt: "2027-01-01T00:45:13.000Z",
+    inReplyToId: null,
+    author: { username: by, name: by + " Name" },
+    media: [],
+    entities: { hashtags: [], mentions: [], urls: [] },
+    quotedPost: null,
+    retweetedPost: null,
+    ...more,
+  }),
+  weirEnv = [
+    secret[0],
+    { ...secret[1], WEIR_KEY: "weir_live_pretend0000", OPENRSS_TOKEN: "no" },
+  ];
+// Answers as Weir does, and keeps what was asked.
+function weir(
+  t,
+  { used = 0, usage = {}, posts = [], next = null, search } = {},
+) {
+  const asked = [];
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse("2027-01-01T04:00Z"),
+  });
+  t.mock.method(globalThis, "fetch", async (url, o) => {
+    asked.push({ url, ...o, body: o.body && JSON.parse(o.body) });
+    if (url.endsWith("/v1/usage"))
+      return Response.json({
+        data: {
+          balance: 2000 - used,
+          available: 2000 - used,
+          tier: "free",
+          freeGrant: {
+            granted: 2000,
+            remaining: 2000 - used,
+            resetsAt: "2027-02-01T00:00:00.000Z",
+          },
+          ...usage,
+        },
+      });
+    return search
+      ? search()
+      : Response.json(
+          { data: posts, meta: { nextCursor: next } },
+          { headers: { "x-credits-charged": String(posts.length + 1) } },
+        );
+  });
+  return asked;
+}
+const searched = (asked) => asked.filter((a) => a.url.endsWith("/x/search"));
+test("X asks Weir for several accounts at once, and only for newer posts", async (t) => {
+  const asked = weir(t, { used: 42, posts: [found("5", "Tesla")] });
+  assert.equal((await request("/x?from=Tesla")).status, 403);
+  for (const bad of [
+    "from=",
+    "from=a/b",
+    "from=Tesla&since=x",
+    "from=" + Array(11).fill("a"),
+  ])
+    assert.equal((await request("/x?" + bad, ...weirEnv)).status, 400, bad);
+  assert.equal(asked.length, 0);
+  const since = Date.parse("2026-12-31T23:00:00Z");
+  const r = await request("/x?from=Tesla,MKBHD,gur&since=" + since, ...weirEnv),
+    body = await r.json();
+  assert.equal(r.status, 200);
+  assert.deepEqual(
+    asked.map((a) => a.url),
+    ["https://api.weirapp.io/v1/usage", "https://api.weirapp.io/v1/x/search"],
+  );
+  assert.ok(asked.every((a) => a.redirect === "manual"));
+  assert.deepEqual(asked[1].body, {
+    fromUsers: ["Tesla", "MKBHD", "gur"],
+    onlyOriginal: true,
+    sort: "latest",
+    limit: 20,
+    since: "2026-12-31T22:59:00.000Z",
+  });
+  assert.deepEqual(body.use, {
+    text: "Weir credits this month: 44 of 2,000",
+    resets: Date.parse("2027-02-01"),
+  });
+  assert.equal(body.at, Date.parse("2027-01-01T04:00Z"));
+  assert.deepEqual(Object.keys(body.found), ["Tesla", "MKBHD", "gur"]);
+  assert.equal(body.found.Tesla.name, "Tesla Name");
+  assert.equal(body.found.Tesla.posts.length, 1);
+  assert.deepEqual(body.found.gur, { posts: [] });
+  assert.ok(!JSON.stringify(body).includes("weir_live"));
+  // A long break is not paid for in full.
+  await request("/x?from=Tesla&since=1700000000000", ...weirEnv);
+  assert.equal(asked[3].body.since, "2026-12-30T04:00:00.000Z");
+  // Replies cost credits too, so they are fetched only when wanted.
+  await request("/x?from=Tesla&since=0&replies=1", ...weirEnv);
+  assert.equal(asked[5].body.onlyOriginal, undefined);
+  assert.equal(asked[5].body.limit, 10);
+});
+test("a Weir post keeps its photos, video, quote and link, and nothing unsafe", async (t) => {
+  const pic = "https://pbs.twimg.com/media/Ha6.jpg",
+    thumb = "https://pbs.twimg.com/amplify_video_thumb/21/img/mLt.jpg";
+  weir(t, {
+    posts: [
+      found("9", "Tesla", {
+        text: "Two pics https://t.co/abc\n\nMore: https://t.co/def",
+        media: [
+          { type: "photo", url: pic + "?name=orig" },
+          { type: "photo", url: "https://evil.example/a.jpg" },
+        ],
+        entities: {
+          urls: ["https://x.com/a/status/1", "https://youtu.be/abc?si=1"],
+        },
+      }),
+      found("8", "Tesla", {
+        text: "Watch https://t.co/vid",
+        media: [
+          {
+            type: "video",
+            url: "https://video.twimg.com/a/3840x2160/b.mp4",
+            previewImageUrl: thumb,
+            durationMs: 59433,
+          },
+        ],
+        quotedPost: found("7", "robotaxi", {
+          text: "The future https://t.co/q",
+        }),
+      }),
+      found("6", "Tesla", { text: "@you yes", inReplyToId: "5" }),
+      found("4", "Tesla", { entities: { urls: ["javascript:alert(1)"] } }),
+      found("3", "Tesla", { retweetedPost: found("2", "x") }),
+      found("bad", "Tesla"),
+      found("1", "a/b"),
+    ],
+  });
+  const { posts } = (await (await request("/x?from=tesla", ...weirEnv)).json())
+      .found.tesla,
+    date = Date.parse("2027-01-01T00:45:13Z"),
+    by = "Tesla";
+  assert.deepEqual(posts, [
+    {
+      id: "9",
+      by,
+      date,
+      text: "Two pics\n\nMore:",
+      images: [pic],
+      out: "https://youtu.be/abc?si=1",
+    },
+    {
+      id: "8",
+      by,
+      date,
+      text: "Watch",
+      images: [thumb],
+      video: "Video · 0:59",
+      quote: { by: "robotaxi", text: "The future" },
+    },
+    { id: "6", by, date, text: "@you yes", reply: true },
+    { id: "4", by, date, text: "Hello" },
+  ]);
+});
+test("X stays inside Weir's free month and spreads it over the days", async (t) => {
+  // 200 to start with, then an even share of the rest for each day.
+  let asked = weir(t, { used: 250 });
+  assert.equal((await request("/x?from=a,b,c", ...weirEnv)).status, 200);
+  assert.equal(searched(asked)[0].body.limit, 8);
+  t.mock.timers.reset();
+  const spent = async (options) => {
+    asked = weir(t, options);
+    const r = await request("/x?from=a,b,c", ...weirEnv),
+      body = await r.json();
+    t.mock.timers.reset();
+    assert.equal(searched(asked).length, 0);
+    return [r.status, body.wait];
+  };
+  assert.deepEqual(await spent({ used: 258 }), [402, 72000]);
+  // Anything bought is never touched, so a bill is impossible from here.
+  assert.deepEqual(await spent({ usage: { tier: "t1" } }), [402, 72000]);
+  assert.deepEqual(await spent({ usage: { freeGrant: null } }), [402, 72000]);
+  // The last day may use what is left, and no more.
+  asked = weir(t, { used: 1995 });
+  t.mock.timers.setTime(Date.parse("2027-01-31T04:00Z"));
+  await request("/x?from=a,b,c", ...weirEnv);
+  assert.equal(searched(asked)[0].body.limit, 4);
+});
+test("X says when Weir left accounts out, is busy, or refuses the key", async (t) => {
+  const many = Array.from({ length: 20 }, (_, i) =>
+    found(String(i + 1), "IGN"),
+  );
+  weir(t, { posts: many, next: "more" });
+  let r = await request("/x?from=IGN,gur,Tesla", ...weirEnv);
+  assert.deepEqual(Object.keys((await r.json()).found), ["IGN"]);
+  t.mock.timers.reset();
+  weir(t, { posts: many.slice(0, 5), next: "more" });
+  r = await request("/x?from=IGN,gur,Tesla", ...weirEnv);
+  assert.deepEqual(Object.keys((await r.json()).found), [
+    "IGN",
+    "gur",
+    "Tesla",
+  ]);
+  const answer = async (status, headers) => {
+    t.mock.timers.reset();
+    weir(t, { search: () => new Response("{}", { status, headers }) });
+    const r = await request("/x?from=Tesla", ...weirEnv),
+      { use, ...body } = await r.json();
+    return [r.status, body];
+  };
+  assert.deepEqual(await answer(429, { "Retry-After": "7" }), [
+    429,
+    { wait: 7 },
+  ]);
+  assert.deepEqual(await answer(503), [429, { wait: 5 }]);
+  assert.deepEqual(await answer(401), [424, { why: 3 }]);
+  assert.deepEqual(await answer(402), [402, { wait: 72000 }]);
+  assert.deepEqual(await answer(500), [502, {}]);
+  // Without a key Weir is not asked at all.
+  t.mock.timers.reset();
+  const asked = weir(t);
+  r = await request("/x?from=Tesla", ...secret);
+  assert.deepEqual([r.status, await r.json()], [424, { why: 2 }]);
+  assert.equal(asked.length, 0);
+});
+test("X asks Weir again when it only wants a second, without a new balance check", async (t) => {
+  let turn = 0;
+  const busy = () =>
+      new Response("{}", { status: 429, headers: { "Retry-After": "1" } }),
+    asked = weir(t, {
+      search: () =>
+        ++turn % 3
+          ? busy()
+          : Response.json({ data: [found("5", "Tesla")], meta: {} }),
+    });
+  let r = await request("/x?from=Tesla", ...weirEnv);
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).found.Tesla.posts.length, 1);
+  assert.equal(asked.length, 4);
+  // It gives up after three, and the screen decides what comes next.
+  t.mock.timers.reset();
+  const again = weir(t, { search: busy });
+  r = await request("/x?from=Tesla", ...weirEnv);
+  assert.deepEqual([r.status, await r.json()], [429, { wait: 1 }]);
+  assert.equal(again.length, 4);
 });

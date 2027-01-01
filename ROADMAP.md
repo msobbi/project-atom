@@ -27,6 +27,7 @@
 - [x] Verify that X posts really display, on desktop.
 - [x] 12-hour clock that turns over on the minute and is correct on wake.
 - [x] Update the home reference images and hashes for the 12-hour clock.
+- [x] Recent posts from chosen X accounts inside Atom, within free limits. Checked with genuine posts through Cloudflare on 1 January 2027.
 - [ ] Test X posts in the car.
 - [ ] TikTok likes and favourites through the Data Portability API, if Australian accounts qualify.
 - [x] Play the TikTok feed with sound in Chrome and in the macOS WebKit engine.

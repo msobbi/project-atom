@@ -116,8 +116,7 @@ async function load(i, small) {
   const options = () => ({
     headers: {
       Accept: "application/rss+xml, application/xml, text/xml, */*;q=0.5",
-      "User-Agent":
-        "AtomReader/1.0 (+https://github.com/msobbi/project-atom)",
+      "User-Agent": "AtomReader/1.0 (+https://github.com/msobbi/project-atom)",
     },
     redirect: "manual",
     cf: {
@@ -345,40 +344,73 @@ async function newsblur({ r, sort, id, slug, feed }, env) {
     throw e;
   }
 }
-async function openRss({ r, sort, id, slug }) {
-  let url =
-      openrss +
-      r +
-      "/" +
-      (id ? "comments/" + id + "/" + slug + "/" : sorts[sort]),
-    res;
+// Every Open RSS request passes here. The reader's own free token is added on the
+// way out, only for addresses under base, and never appears in an answer.
+async function rss(url, base, token) {
+  let res;
   // A name typed in another case is redirected once to the real one.
   for (let hop = 0; hop < 3; hop++) {
-    res = await fetch(url, {
-      headers: {
-        Accept: "application/atom+xml, application/rss+xml, application/xml",
-        "User-Agent": "AtomReader/2.0 (personal feed reader)",
+    res = await fetch(
+      url +
+        (token
+          ? (url.includes("?") ? "&" : "?") +
+            "token=" +
+            encodeURIComponent(token)
+          : ""),
+      {
+        headers: {
+          Accept: "application/atom+xml, application/rss+xml, application/xml",
+          "User-Agent": "AtomReader/2.0 (personal feed reader)",
+        },
+        redirect: "manual",
+        // Cloudflare keeps each copy for as long as Open RSS says it is current.
+        cf: { cacheEverything: true },
+        signal: AbortSignal.timeout(12000),
       },
-      redirect: "manual",
-      // Cloudflare keeps each copy for as long as Open RSS says it is current.
-      cf: { cacheEverything: true },
-      signal: AbortSignal.timeout(12000),
-    });
+    );
     if (res.status < 301 || res.status > 308) break;
-    url = new URL(res.headers.get("Location"), url).href;
-    if (!url.startsWith(openrss)) return [502, {}];
+    const next = new URL(res.headers.get("Location"), url);
+    if (token) next.searchParams.delete("token");
+    url = next.href;
+    if (!url.startsWith(base)) return [502, {}];
   }
+  const later = res.headers.get("Retry-After");
+  // Its page asking for a token, not a request to wait.
+  if (
+    res.status === 503 &&
+    !later &&
+    (await res.text()).includes('action="/feed/token"')
+  )
+    return [424, {}];
   if (res.status === 429 || res.status === 503)
-    return [429, { wait: seconds(res.headers.get("Retry-After")) || 900 }];
+    return [429, { wait: seconds(later) || 900 }];
   if (res.status === 404) return [404, {}];
   if (!res.ok) return [502, {}];
   const xml = await res.text();
   if (xml.length > 1000000) return [502, {}];
-  const age = /max-age=(\d+)/.exec(res.headers.get("Cache-Control")),
-    wait = Math.max(
-      0,
-      seconds(age && age[1]) - seconds(res.headers.get("Age")),
-    ),
+  const age = /max-age=(\d+)/.exec(res.headers.get("Cache-Control"));
+  return [
+    200,
+    {
+      xml,
+      wait: Math.max(
+        0,
+        seconds(age && age[1]) - seconds(res.headers.get("Age")),
+      ),
+    },
+  ];
+}
+async function openRss({ r, sort, id, slug }, env) {
+  const [status, body] = await rss(
+    openrss +
+      r +
+      "/" +
+      (id ? "comments/" + id + "/" + slug + "/" : sorts[sort]),
+    openrss,
+    env.OPENRSS_TOKEN,
+  );
+  if (status !== 200) return [status, body];
+  const { xml, wait } = body,
     found = thread(xml);
   return [
     200,
@@ -388,6 +420,232 @@ async function openRss({ r, sort, id, slug }) {
         : { posts: asPosts(found).slice(0, 20) }),
       wait,
       ...(!found.length && xml.includes("<generating>") && { preparing: true }),
+    },
+  ];
+}
+// Public X posts from up to ten accounts in one search, through Weir, an
+// independent service that X has not approved. Only its free monthly credits are
+// spent: 200 to start with, then an even share of the rest for each day. An
+// account that holds anything bought is left alone, so no bill can start here.
+async function weirPosts(params, env) {
+  const names = params.get("from").split(","),
+    since = params.get("since"),
+    now = Date.now();
+  if (
+    names.length > 10 ||
+    !names.every((n) => /^\w{1,15}$/.test(n)) ||
+    (since !== null && !/^(0|\d{12,13})$/.test(since))
+  )
+    return [400, {}];
+  // Why Weir cannot be used: 2 is no key, 3 is a key it refuses.
+  if (!env.WEIR_KEY) return [424, { why: 2 }];
+  const signal = AbortSignal.timeout(20000),
+    // Free credits are shared out by UTC day, as Weir counts them.
+    spent = [402, { wait: Math.ceil((dayMs - (now % dayMs)) / 1000) }];
+  const ask = async (path, body, tries = 0) => {
+    const r = await fetch("https://api.weirapp.io/v1/" + path, {
+      ...(body && { method: "POST", body: JSON.stringify(body) }),
+      headers: {
+        Authorization: "Bearer " + env.WEIR_KEY,
+        "User-Agent": "AtomReader/2.0 (personal feed reader)",
+        ...(body && { "Content-Type": "application/json" }),
+      },
+      // Never carry the key to another address.
+      redirect: "manual",
+      signal,
+    });
+    if (r.status === 429 || r.status === 503) {
+      const wait = seconds(r.headers.get("Retry-After")) || 5;
+      // Free accounts are often asked to wait a moment while others go first.
+      if (wait > 2 || tries > 1) throw [429, { wait }];
+      await new Promise((done) => setTimeout(done, wait * 1000));
+      return ask(path, body, tries + 1);
+    }
+    if (r.status === 401 || r.status === 403) throw [424, { why: 3 }];
+    if (r.status === 402) throw spent;
+    if (!r.ok) throw [502, {}];
+    return r;
+  };
+  try {
+    const { available, tier, freeGrant } = (await (await ask("usage")).json())
+      .data;
+    if (!freeGrant || tier !== "free") return spent;
+    const { granted, remaining } = freeGrant,
+      resets = Date.parse(freeGrant.resetsAt),
+      days = new Date(resets - 1).getUTCDate(),
+      today = days - Math.floor((resets - now) / dayMs),
+      used = granted - remaining,
+      share = 200 + Math.ceil(((granted - 200) * today) / days),
+      left = Math.min(available, remaining, share - used),
+      use = (used) => ({
+        text:
+          "Weir credits this month: " +
+          used.toLocaleString("en-AU") +
+          " of " +
+          granted.toLocaleString("en-AU"),
+        resets,
+      });
+    // A search costs one credit, and one more for each post.
+    const limit = Math.min(20, 5 + 5 * names.length, left - 1);
+    if (limit < 1) return [402, { ...spent[1], use: use(used) }];
+    const r = await ask("x/search", {
+        fromUsers: names,
+        ...(!params.has("replies") && { onlyOriginal: true }),
+        sort: "latest",
+        limit,
+        // A minute's overlap misses nothing. Older than two days is not news.
+        ...(+since && {
+          since: new Date(Math.max(since - 6e4, now - 2 * dayMs)).toISOString(),
+        }),
+      }),
+      { data, meta } = await r.json();
+    const posts = data.map(weirPost).filter(Boolean),
+      found = Object.fromEntries(
+        names.map((n) => {
+          const is = (by) => String(by).toLowerCase() === n.toLowerCase(),
+            { author } = data.find((p) => is(p.author.username)) || {};
+          return [
+            n,
+            {
+              posts: posts.filter((p) => is(p.by)),
+              ...(author && { name: String(author.name).slice(0, 60) }),
+            },
+          ];
+        }),
+      );
+    // A busy account may have left no room for the others. They are left out of
+    // the answer, so Atom asks for them again.
+    if (meta.nextCursor && data.length > limit * 0.7 && posts.length)
+      for (const n of names) if (!found[n].posts.length) delete found[n];
+    return [
+      200,
+      {
+        found,
+        at: now,
+        use: use(
+          used +
+            (Number(r.headers.get("x-credits-charged")) || data.length + 1),
+        ),
+      },
+    ];
+  } catch (e) {
+    if (Array.isArray(e)) return e;
+    throw e;
+  }
+}
+const length = (ms) => {
+  const s = Math.round((ms || 0) / 1000);
+  return s
+    ? "Video · " + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, 0)
+    : "Video";
+};
+// X's short links stand for its own media, a quoted post, or a link that Weir
+// gives in full. None of them belongs in the words.
+function weirPost(p) {
+  const words = (q) =>
+      String(q.text)
+        .replace(/[^\S\n]*https:\/\/t\.co\/\w+/g, "")
+        .trim(),
+    // Only X's own picture addresses, without the size that came with them.
+    pic = (url) =>
+      (/^https:\/\/pbs\.twimg\.com\/[\w/-]+\.(?:jpg|png)(?=\?|$)/.exec(url) ||
+        [])[0],
+    media = p.media || [],
+    images = media
+      .filter((m) => m.type === "photo")
+      .concat(media)
+      // A video is shown by its still picture until someone plays it.
+      .map((m) => pic(m.type === "photo" ? m.url : m.previewImageUrl))
+      .filter((url, i, all) => url && all.indexOf(url) === i),
+    film = media.find((m) => m.type !== "photo"),
+    out = ((p.entities || {}).urls || []).find((u) =>
+      /^https:\/\/(?!(\w+\.)?(x|twitter)\.com\/)[^\s"<>]+$/.test(u),
+    ),
+    by = p.author.username,
+    quote = p.quotedPost,
+    date = Date.parse(p.createdAt),
+    text = words(p).slice(0, 4000);
+  return (
+    /^\d{1,22}$/.test(p.id) &&
+    /^\w{1,15}$/.test(by) &&
+    date &&
+    !p.retweetedPost && {
+      id: p.id,
+      by,
+      date,
+      text,
+      ...(images.length && { images: images.slice(0, 4) }),
+      ...(film && { video: length(film.durationMs) }),
+      ...(quote && {
+        quote: {
+          by: String(quote.author.username),
+          text: words(quote).slice(0, 1000),
+        },
+      }),
+      ...(out && { out }),
+      ...(p.inReplyToId && { reply: true }),
+    }
+  );
+}
+// Public posts from one X account, through Open RSS. X itself is never asked.
+const xBase = "https://openrss.org/feed/x.com/";
+async function xPosts(params, env) {
+  const name = params.get("u") || "";
+  if (!/^\w{1,15}$/.test(name)) return [400, {}];
+  // Open RSS turns a hosted reader away without one, so do not trouble it.
+  if (!env.OPENRSS_TOKEN) return [424, { setup: true }];
+  const [status, body] = await rss(xBase + name, xBase, env.OPENRSS_TOKEN);
+  if (status !== 200) return [status, body];
+  const { xml, wait } = body,
+    [head, ...items] = xml.split("<item>", 41),
+    raw = (s, k) =>
+      ((s.split("<" + k + ">")[1] || "").split("</" + k + ">")[0] || "")
+        .replace(/^\s*<!\[CDATA\[/, "")
+        .replace(/\]\]>\s*$/, "");
+  const posts = items
+    .map((s) => {
+      const html = raw(s, "description"),
+        [, by, id] =
+          /^https:\/\/x\.com\/(\w{1,15})\/status\/(\d{1,22})$/.exec(
+            raw(s, "link"),
+          ) || [],
+        images = [
+          ...html.matchAll(
+            /<img src="(https:\/\/pbs\.twimg\.com\/[\w/-]+\.(?:jpg|png))"/g,
+          ),
+        ].map((m) => m[1]),
+        whole = decode(
+          html
+            .replace(/<(script|style)[\s\S]*?<\/\1>/g, "")
+            .replace(/\s+/g, " ")
+            .replace(/ ?<br ?\/?> ?/g, "\n")
+            .replace(/<[^>]+>/g, ""),
+        )
+          .replace(/\n{3,}/g, "\n\n")
+          .trim(),
+        // X ends a post with a short link to its own photo, video or quote.
+        text = whole.replace(/\s*https:\/\/t\.co\/\w+$/, "");
+      return {
+        id,
+        by,
+        date: Date.parse(raw(s, "pubDate")),
+        text: text.slice(0, 4000),
+        ...(images.length && { images: images.slice(0, 4) }),
+        ...(!images.length && text !== whole && { more: true }),
+        ...(text.startsWith("@") && { reply: true }),
+      };
+    })
+    .filter((p) => p.id && p.date && (p.text || p.images || p.more));
+  return [
+    200,
+    {
+      posts: posts.slice(0, 20),
+      wait,
+      name: clean(raw(head, "title"))
+        .replace(/ \(@\w+\)$/, "")
+        .slice(0, 60),
+      bio: clean(raw(head, "description")).slice(0, 300),
+      ...(!posts.length && xml.includes("<generating>") && { preparing: true }),
     },
   ];
 }
@@ -720,6 +978,13 @@ export default {
       if (!env.NEWS_KEY || req.headers.get("X-Atom-Key") !== env.NEWS_KEY)
         return send("Private", "text/plain", 403);
       const [status, body] = await reddit(params, env).catch(() => [502, {}]);
+      return send(JSON.stringify(body), "application/json", status);
+    }
+    if (p === "/x") {
+      if (!env.NEWS_KEY || req.headers.get("X-Atom-Key") !== env.NEWS_KEY)
+        return send("Private", "text/plain", 403);
+      const read = params.has("from") ? weirPosts : xPosts,
+        [status, body] = await read(params, env).catch(() => [502, {}]);
       return send(JSON.stringify(body), "application/json", status);
     }
     // Your own likes, from TikTok's data export. See tiktok.mjs.

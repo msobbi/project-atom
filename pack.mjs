@@ -9,10 +9,11 @@ const bundle = (file, format) =>
     bundle: true,
     write: false,
     format,
-    external: ["/reddit.js", "/sports.js", "/foryou.js"],
+    external: ["/x.js", "/reddit.js", "/sports.js", "/foryou.js"],
   }).outputFiles[0].text;
 const js = bundle("atom.js", "iife"),
   // Fetched when first opened, so the launcher stays small.
+  x = bundle("x.js", "esm"),
   reddit = bundle("reddit.js", "esm"),
   sports = bundle("sports.js", "esm"),
   foryou = bundle("foryou.js", "esm");
@@ -41,11 +42,12 @@ const packed = fs
     "script-src 'self'",
     "script-src 'sha256-" +
       hash +
-      "' 'self'; img-src 'self' data: https://preview.redd.it https://external-preview.redd.it https://i.redd.it",
+      "' 'self'; img-src 'self' data: https://preview.redd.it https://external-preview.redd.it https://i.redd.it https://pbs.twimg.com",
   )
   .replace(/\/\*PACK\*\/\s*\{\}/, () =>
     JSON.stringify({
       "/index.html": html,
+      "/x.js": x,
       "/reddit.js": reddit,
       "/sports.js": sports,
       "/foryou.js": foryou,

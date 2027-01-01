@@ -31,6 +31,8 @@ async function atom(
     feeds,
     reddit,
     sports,
+    x,
+    weir,
     social = "<p>stub</p>",
     at = "13:42:00",
   } = {},
@@ -43,7 +45,15 @@ async function atom(
   });
   t.after(() => context.close());
   const page = await context.newPage(),
-    log = { feeds: [], reddit: [], sports: [], social: [], errors: [] };
+    log = {
+      feeds: [],
+      reddit: [],
+      sports: [],
+      x: [],
+      weir: [],
+      social: [],
+      errors: [],
+    };
   page.setDefaultTimeout(6000);
   page.on("pageerror", (e) => log.errors.push(e.message));
   await page.clock.install({ time: new Date("2026-12-30T" + at + "+11:00") });
@@ -56,7 +66,11 @@ async function atom(
     const url = new URL(route.request().url());
     if (url.origin !== origin) {
       log.social.push(url.href);
-      return route.fulfill({ contentType: "text/html", body: social });
+      const body = typeof social === "string" ? social : social(url.href);
+      return route.fulfill({
+        contentType: /^<svg/.test(body) ? "image/svg+xml" : "text/html",
+        body,
+      });
     }
     if (url.pathname.startsWith("/feed")) {
       const ids = url.searchParams.get("i").split(",").map(Number);
@@ -76,6 +90,21 @@ async function atom(
       const q = Object.fromEntries(url.searchParams);
       log.sports.push(q);
       const { status = 200, ...json } = await sports(q, log.sports.length);
+      return route.fulfill({ status, json }).catch(() => {});
+    }
+    // Weir is asked first. Without a stub it has no key, as on a fresh Worker.
+    if (url.pathname === "/x" && url.searchParams.has("from")) {
+      const q = Object.fromEntries(url.searchParams);
+      log.weir.push(q);
+      const { status = 200, ...json } = weir
+        ? await weir(q, log.weir.length)
+        : { status: 424, why: 2 };
+      return route.fulfill({ status, json }).catch(() => {});
+    }
+    if (url.pathname === "/x" && x) {
+      const name = url.searchParams.get("u");
+      log.x.push(name);
+      const { status = 200, ...json } = await x(name, log.x.length);
       return route.fulfill({ status, json }).catch(() => {});
     }
     const r = await worker.fetch(new Request(url), {});
@@ -347,11 +376,17 @@ test("sound stays on from one video to the next", async (t) => {
   const { page, act } = await atom(t, { social: player });
   await page.click(".apps a:nth-child(1)");
   await playingNow(page);
-  assert.equal(await page.innerText("#mute"), "Unmute");
+  // Sound comes on by itself just after the start. Then off, and on again.
+  const label = (text) =>
+    page.waitForFunction(
+      (text) => document.querySelector("#mute").textContent === text,
+      text,
+    );
+  await label("Mute");
   await act("mute");
-  await page.waitForFunction(
-    () => document.querySelector("#mute").textContent === "Mute",
-  );
+  await label("Unmute");
+  await act("mute");
+  await label("Mute");
   await page.clock.runFor(1600);
   await page.waitForFunction(
     () => document.querySelectorAll("#player iframe").length === 2,
@@ -519,12 +554,13 @@ test("the offline notice is not replaced by a slow-load notice", async (t) => {
   assert.match(await page.innerText("#loading"), /^Offline/);
 });
 test("X shows an unavailable post only on word from the active X frame", async (t) => {
-  const { page, go, play } = await atom(t, {
+  const { page, go, act } = await atom(t, {
     store: list("x", "https://x.com/who/status/123456"),
     social: "<script>onmessage=e=>parent.postMessage(e.data,'*')</script>post",
   });
   await go("x");
-  await play(0);
+  await act("library");
+  await page.click('[data-act="play0"]');
   const frame = page.locator("#player iframe");
   assert.ok((await frame.getAttribute("src")).startsWith(X + "/"));
   const sandbox = (await frame.getAttribute("sandbox")) || "";
@@ -608,12 +644,13 @@ test("a stalled network probe releases Diagnostics", async (t) => {
   );
 });
 test("the X panel keeps its RC2 colour behind a light-scheme post", async (t) => {
-  const { page, go, play } = await atom(t, {
+  const { page, go, act } = await atom(t, {
     store: list("x", "https://x.com/who/status/123456"),
     social: "<!doctype html><p>post</p>",
   });
   await go("x");
-  await play(0);
+  await act("library");
+  await page.click('[data-act="play0"]');
   await page.waitForFunction(() =>
     /^Use Open/.test(document.querySelector("#loading")?.textContent),
   );
@@ -784,19 +821,22 @@ test("a busy TikTok is explained and never retried by itself", async (t) => {
   await page.clock.runFor(5000);
   assert.equal(log.social.length, 1);
 });
-test("X reopens where it was left", async (t) => {
+test("saved X posts still play one after another from Post links", async (t) => {
   const { page, go, act } = await atom(t, {
     store: list("x", ...[1, 2, 3, 4].map((n) => "https://x.com/a/status/" + n)),
   });
   await go("x");
-  await act("next");
-  await go("home");
-  await go("x");
+  await act("library");
+  assert.equal(await page.locator("iframe").count(), 0);
+  await page.click('[data-act="play1"]');
   assert.match(await page.innerText("aside small"), /· 2 \/ 4/);
+  await act("next");
+  assert.match(await page.innerText("aside small"), /· 3 \/ 4/);
 });
 test("several accounts can be added at once", async (t) => {
-  const { page, go } = await atom(t, { store: { "list.x": "[]" } });
+  const { page, go, act } = await atom(t, { store: { "list.x": "[]" } });
   await go("x");
+  await act("library");
   await page.fill("#add input", "@one, two\nthree  bad/link/here");
   await page.click("#add button");
   assert.equal(await page.locator("#queue .entry").count(), 3);
@@ -966,6 +1006,8 @@ test("a Reddit post opens inside Atom with its photo, text and comments", async 
             posts: posts(q.r, 3, { image, out: "https://example.com/story" }),
             wait: 9000,
           },
+    // A real picture, as Atom takes away one that does not load.
+    social: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>',
   });
   await go("reddit");
   await settle(page, log, 2);
@@ -1115,6 +1157,7 @@ test("Reddit pages stay bounded, and Data Saver waits to be asked", async (t) =>
       posts: posts(q.r, 20, { image: "https://i.redd.it/a.jpeg" }),
       wait: 9000,
     }),
+    social: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>',
   });
   await go("reddit");
   await page.clock.runFor(5000);
@@ -2090,4 +2133,622 @@ test("if Atom's picks cannot load, your own videos still play", async (t) => {
     await page.getAttribute("#player iframe", "src"),
     /7724966350768353010/,
   );
+});
+// X, drawn by Atom from chosen accounts. Nothing here contacts X or Open RSS.
+const hour = 3600000,
+  noon = Date.parse("2026-12-30T00:00:00Z");
+const said = (by, k, more) => ({
+  id: String(1000 + k) + by.length,
+  by,
+  date: noon - k * hour - by.length * 60000,
+  text: by + " says " + k,
+  ...more,
+});
+const says = (by, n = 4, more) => ({
+  posts: Array.from({ length: n }, (_, k) => said(by, k, more)),
+  name: by + " Name",
+  bio: "About " + by,
+  wait: 21600,
+});
+const pair = {
+  ...unlocked,
+  "x.groups": JSON.stringify({ PSG: ["PSG_English"], Apple: ["gur"] }),
+};
+const settleX = async (page, log, n) => {
+  for (let i = 0; i < 60 && log.x.length < n; i++) {
+    await page.clock.runFor(500);
+    await page.waitForTimeout(10);
+  }
+  assert.equal(log.x.length, n);
+  await page.waitForFunction(
+    () => !/^Loading/.test(document.querySelector("#info").textContent),
+  );
+};
+test("X opens on one feed, newest first, and says it is not For You", async (t) => {
+  const { page, log, go, act } = await atom(t, {
+    store: pair,
+    x: (n) => says(n),
+  });
+  await go("x");
+  await settleX(page, log, 2);
+  assert.deepEqual(log.x, ["PSG_English", "gur"]);
+  assert.deepEqual((await titles(page)).slice(0, 4), [
+    "gur says 0",
+    "PSG_English says 0",
+    "gur says 1",
+    "PSG_English says 1",
+  ]);
+  assert.match(await page.innerText("#posts"), /Not X’s For You/);
+  await act("tab:Apple");
+  assert.ok((await titles(page)).every((s) => s.startsWith("gur")));
+  // A current copy is never asked for twice, even when told to refresh.
+  await act("refresh");
+  assert.match(
+    await page.innerText("#info"),
+    /nothing newer until about .*(am|pm)/,
+  );
+  await go("home");
+  await go("x");
+  await page.clock.runFor(5000);
+  assert.equal(log.x.length, 2);
+  assert.equal(log.social.length, 0, "X itself was contacted");
+  assert.deepEqual(log.errors, []);
+});
+test("X spaces its requests and stops when it is closed", async (t) => {
+  const { page, log, go } = await atom(t, { store: pair, x: (n) => says(n) });
+  await go("x");
+  await page.waitForFunction(() => document.querySelector("#posts .line"));
+  assert.equal(log.x.length, 1);
+  await go("home");
+  await page.clock.runFor(20000);
+  await page.waitForTimeout(100);
+  assert.equal(log.x.length, 1);
+  assert.deepEqual(log.errors, []);
+});
+test("an X post opens alone with its photos, saves, and returns to its place", async (t) => {
+  const pics = [1, 2, 3].map(
+    (n) => "https://pbs.twimg.com/media/A" + n + ".jpg",
+  );
+  const { page, log, go, act } = await atom(t, {
+    store: pair,
+    x: (n) => says(n, 12, { images: pics }),
+  });
+  await go("x");
+  await settleX(page, log, 2);
+  assert.equal(log.social.length, 0, "photos loaded before they were wanted");
+  await page.evaluate(() => scrollTo(0, 250));
+  const at = await page.evaluate(() => scrollY);
+  await page.evaluate(() =>
+    document.querySelector('[data-act="open:3"]').click(),
+  );
+  assert.equal(await page.innerText(".story h2"), "PSG_English Name");
+  await page.waitForFunction(() => !document.querySelector(".story img"));
+  assert.deepEqual(log.social, [pics[0] + "?name=small"]);
+  assert.match(await page.innerText("#body"), /Photo unavailable here/);
+  await act("photo:1");
+  await page.waitForTimeout(100);
+  assert.equal(log.social.length, 3);
+  await act("save");
+  assert.equal(await page.innerText('[data-act="save"]'), "Saved ✓");
+  await act("back");
+  assert.equal(await page.evaluate(() => scrollY), at);
+  await act("tab:Saved");
+  assert.deepEqual(await titles(page), ["PSG_English says 1"]);
+  assert.deepEqual(log.errors, []);
+});
+test("a full X post is X's own frame, sized by X, and gone when left", async (t) => {
+  const { page, log, go, act } = await atom(t, {
+    store: pair,
+    x: (n) => says(n, 2, { more: true }),
+    social: "<script>onmessage=e=>parent.postMessage(e.data,'*')</script>post",
+  });
+  await go("x");
+  await settleX(page, log, 2);
+  await act("open:0");
+  assert.equal(await page.locator("iframe").count(), 0);
+  await act("full");
+  const frame = page.locator("#body iframe");
+  await page.waitForFunction(
+    () => !document.querySelector("#loading").textContent,
+  );
+  assert.ok(
+    (await frame.getAttribute("src")).startsWith(X + "/embed/Tweet.html?"),
+  );
+  assert.doesNotMatch(
+    await frame.getAttribute("sandbox"),
+    /top-navigation|forms/,
+  );
+  const size = {
+    "twttr.embed": {
+      method: "twttr.private.resize",
+      params: [{ height: 612 }],
+    },
+  };
+  const height = () =>
+    page.evaluate(() => document.querySelector("#body iframe").style.height);
+  // Only X's frame may set the size.
+  await page.evaluate((m) => postMessage(m, "*"), size);
+  await page.waitForTimeout(50);
+  assert.equal(await height(), "420px");
+  await page.evaluate(
+    ([m, o]) =>
+      document.querySelector("#body iframe").contentWindow.postMessage(m, o),
+    [size, X],
+  );
+  await page.waitForFunction(
+    () => document.querySelector("#body iframe").style.height === "612px",
+  );
+  await act("back");
+  assert.equal(await page.locator("iframe").count(), 0);
+  assert.ok((await titles(page)).length);
+  assert.deepEqual(log.errors, []);
+});
+test("X keeps saved posts, dated, when Open RSS cannot answer", async (t) => {
+  let down = false;
+  const { page, log, go, act } = await atom(t, {
+    store: pair,
+    x: (n) => (down ? { status: 429, wait: 3600 } : { ...says(n), wait: 900 }),
+  });
+  await go("x");
+  await settleX(page, log, 2);
+  down = true;
+  await go("home");
+  await page.clock.fastForward(1000000);
+  await go("x");
+  await settleX(page, log, 3);
+  assert.match(
+    await page.innerText("#info"),
+    /asked Atom to wait until .*(am|pm).*last updated/,
+  );
+  assert.equal((await titles(page)).length, 8);
+  // The wait survives a reload.
+  await page.reload();
+  await page.waitForSelector("#posts .line");
+  await page.clock.runFor(5000);
+  assert.equal(log.x.length, 3);
+  assert.deepEqual(log.errors, []);
+});
+test("X names the accounts that failed, and the rest still show", async (t) => {
+  const { page, log, go } = await atom(t, {
+    store: {
+      ...unlocked,
+      "x.groups": JSON.stringify({ A: ["good", "locked", "gone", "broken"] }),
+    },
+    x: (n) =>
+      ({
+        locked: { status: 424 },
+        gone: { status: 404 },
+        broken: { status: 502 },
+      })[n] || says(n),
+  });
+  await go("x");
+  await settleX(page, log, 4);
+  const info = await page.innerText("#info");
+  assert.match(info, /Unavailable now: @broken/);
+  assert.match(info, /Needs the Open RSS token: @locked/);
+  assert.match(info, /Not found: @gone/);
+  assert.equal((await titles(page)).length, 4);
+});
+test("X hides spoilers and replies until asked", async (t) => {
+  const { page, log, go, act } = await atom(t, {
+    store: pair,
+    x: (n) => ({
+      ...says(n, 0),
+      posts:
+        n === "gur"
+          ? [
+              said(n, 0, { text: "@you maybe", reply: true }),
+              said(n, 1, { text: "Dune twist explained" }),
+            ]
+          : [
+              said(n, 0, { text: "Full time in Lens: 2️⃣-1️⃣" }),
+              said(n, 1, { text: "Training at 6:45 pm" }),
+            ],
+    }),
+  });
+  await go("x");
+  await settleX(page, log, 2);
+  assert.equal((await titles(page)).length, 3, "a reply was shown");
+  await act("accounts");
+  await page.fill("#hide input", "dune, marvel");
+  await page.click("#hide button");
+  await act("scores");
+  await act("replies");
+  await act("back");
+  const all = await titles(page);
+  assert.deepEqual(all, [
+    "@you maybe",
+    "Hidden, may be a spoiler. Tap to read.",
+    "Hidden, may be a spoiler. Tap to read.",
+    "Training at 6:45 pm",
+  ]);
+  assert.doesNotMatch(await page.innerText("#posts"), /Dune|Lens/);
+  await act("open:1");
+  assert.match(await page.innerText("#body"), /Full time in Lens/);
+  assert.deepEqual(log.errors, []);
+});
+test("X's short links become one button, not part of the words", async (t) => {
+  const { page, log, go, act } = await atom(t, {
+    store: pair,
+    x: (n) =>
+      says(n, 1, {
+        text: "All goals https://t.co/HxxryOI0pE here",
+        images: ["https://pbs.twimg.com/media/A.jpg"],
+      }),
+  });
+  await go("x");
+  await settleX(page, log, 2);
+  assert.equal((await titles(page))[0], "All goals here");
+  await act("open:0");
+  assert.doesNotMatch(await page.innerText("#body"), /t\.co/);
+  assert.equal(
+    await page.locator('.story a:text("Link")').getAttribute("href"),
+    "https://t.co/HxxryOI0pE",
+  );
+});
+test("X accounts and categories can be changed", async (t) => {
+  const { page, log, go, act } = await atom(t, {
+    store: pair,
+    x: (n) => says(n, 1),
+  });
+  await go("x");
+  await settleX(page, log, 2);
+  await act("accounts");
+  const add = async (text) => {
+    await page.fill("#add input", text);
+    await page.click("#add button");
+  };
+  await add("Cooking");
+  await add(
+    "@chef, https://x.com/baker?s=20 @bad/one https://x.com/a/status/20",
+  );
+  assert.match(
+    await page.innerText("#msg"),
+    /Not accounts: @bad\/one, https:\/\/x\.com\/a\/status\/20/,
+  );
+  await act("remove:chef");
+  await add("just @ <b>");
+  assert.equal(await page.locator("#posts b").count(), 0);
+  await act("back");
+  await settleX(page, log, 3);
+  assert.equal(log.x[2], "baker");
+  assert.match(await page.innerText("#tabs"), /Cooking/);
+  // Tapping a name shows that account, and Back returns to the feed.
+  await act("tab:Cooking");
+  await act("open:0");
+  await act("who:baker");
+  assert.match(await page.innerText("#posts"), /About baker/);
+  await act("back");
+  assert.match(await page.innerText("#tabs .active"), /Cooking/);
+  assert.deepEqual(log.errors, []);
+});
+test("X starts with its own topics and keeps accounts saved earlier", async (t) => {
+  const { page, log, go } = await atom(t, {
+    store: {
+      ...unlocked,
+      ...list("x", "https://x.com/older", "https://x.com/a/status/20"),
+    },
+    x: (n) => says(n, 1),
+  });
+  await go("x");
+  assert.equal(
+    (await page.innerText("#tabs div")).split(/\s+/).join(" "),
+    "All Yours Football PSG Apple Tesla Tech Gaming Movies News",
+  );
+  await page.waitForSelector("#posts .line");
+  assert.equal(log.x[0], "older");
+  assert.deepEqual(log.errors, []);
+});
+test("X without the code, offline or in Data Saver asks for nothing", async (t) => {
+  const locked = await atom(t, {
+    store: { "x.groups": pair["x.groups"] },
+    x: (n) => says(n),
+  });
+  await locked.go("x");
+  await locked.page.clock.runFor(5000);
+  assert.equal(locked.log.x.length, 0);
+  assert.match(await locked.page.innerText("#info"), /access code/);
+  const saver = await atom(t, {
+    store: { ...pair, mode: '"Data Saver"' },
+    x: (n) => says(n, 1, { images: ["https://pbs.twimg.com/media/A.jpg"] }),
+  });
+  await saver.go("x");
+  await saver.page.clock.runFor(5000);
+  assert.equal(saver.log.x.length, 0);
+  await saver.act("refresh");
+  await settleX(saver.page, saver.log, 2);
+  await saver.act("open:0");
+  assert.equal(saver.log.social.length, 0);
+  await saver.act("photo:0");
+  await saver.page.waitForTimeout(100);
+  assert.equal(saver.log.social.length, 1);
+});
+test("X shows one row of words and headlines, nothing else", async (t) => {
+  const { page, log, go } = await atom(t, { store: pair, x: (n) => says(n) });
+  await go("x");
+  await settleX(page, log, 2);
+  const { first, rows } = await page.evaluate(() => ({
+    first: document.querySelector("main .line").offsetTop,
+    rows: new Set(
+      Array.from(document.querySelectorAll("main .bar *"))
+        .filter((e) => e.offsetParent && /^(A|BUTTON)$/.test(e.tagName))
+        .map((e) => e.getBoundingClientRect().top),
+    ).size,
+  }));
+  assert.equal(rows, 1);
+  assert.ok(first < 240, String(first));
+  assert.equal(await page.locator("#options").isVisible(), false);
+  assert.equal(await page.locator("#info").isVisible(), false);
+});
+test("X tries locked accounts again on Refresh, once the token is added", async (t) => {
+  let token = false;
+  const { page, log, go, act } = await atom(t, {
+    store: pair,
+    x: (n) => (n === "gur" && !token ? { status: 424 } : says(n)),
+  });
+  await go("x");
+  await settleX(page, log, 2);
+  assert.match(await page.innerText("#info"), /Needs the Open RSS token: @gur/);
+  token = true;
+  await act("refresh");
+  await settleX(page, log, 3);
+  assert.equal(log.x[2], "gur");
+  assert.equal((await titles(page))[0], "gur says 0");
+  assert.equal(await page.locator("#info").isVisible(), false);
+});
+
+test("X says when the token is missing, asks once, and starts when it is there", async (t) => {
+  let token = false;
+  const { page, log, go, act } = await atom(t, {
+    // A wait from before the token must not hold it back.
+    store: { ...pair, "x.wait": String(noon + 9e9) },
+    x: (n) => (token ? says(n) : { status: 424, setup: true }),
+  });
+  await go("x");
+  await settleX(page, log, 1);
+  await page.clock.runFor(5000);
+  assert.equal(log.x.length, 1);
+  assert.match(await page.innerText("#info"), /Add the Open RSS token/);
+  token = true;
+  await act("refresh");
+  await settleX(page, log, 3);
+  assert.equal((await titles(page)).length, 8);
+  assert.equal(await page.locator("#info").isVisible(), false);
+});
+
+// One Weir answer: n posts from each account asked for, newest first.
+const finds = (q, n = 2, more) => ({
+  found: Object.fromEntries(
+    q.from.split(",").map((by) => [
+      by,
+      {
+        name: by + " Name",
+        posts: Array.from({ length: n }, (_, k) => said(by, k, more)),
+      },
+    ]),
+  ),
+  at: noon + 1e7,
+  use: {
+    text: "Weir credits this month: 83 of 2,000",
+    resets: Date.parse("2027-02-01"),
+  },
+});
+const idle = async (page, log, n) => {
+  for (let i = 0; i < 80 && log.weir.length < n; i++) {
+    await page.clock.runFor(500);
+    await page.waitForTimeout(10);
+  }
+  assert.equal(log.weir.length, n);
+  await page.waitForFunction(
+    () =>
+      !/^(Loading|Weir is busy)/.test(
+        document.querySelector("#info").textContent,
+      ),
+  );
+};
+test("X fills several accounts with one Weir search, then asks only for newer posts", async (t) => {
+  const { page, log, go, act } = await atom(t, {
+    store: pair,
+    weir: (q, call) =>
+      call === 1
+        ? finds(q)
+        : {
+            ...finds(q, 1),
+            found: {
+              PSG_English: { posts: [] },
+              gur: {
+                posts: [
+                  {
+                    ...said("gur", 0),
+                    id: "99",
+                    date: noon + hour,
+                    text: "Brand new",
+                  },
+                  said("gur", 0),
+                ],
+              },
+            },
+          },
+    x: (n) => says(n),
+  });
+  await go("x");
+  await idle(page, log, 1);
+  assert.deepEqual(log.weir, [{ from: "PSG_English,gur", since: "0" }]);
+  assert.equal((await titles(page)).length, 4);
+  assert.equal(await page.locator("#info").isVisible(), false);
+  // Another look within the half hour costs nothing.
+  await act("tab:Apple");
+  await go("home");
+  await go("x");
+  await page.clock.runFor(5000);
+  assert.equal(log.weir.length, 1);
+  await go("home");
+  await page.clock.fastForward(1900000);
+  await go("x");
+  await idle(page, log, 2);
+  assert.equal(log.weir[1].since, String(noon + 1e7));
+  // The post already here is not shown twice, and the older ones stay.
+  assert.deepEqual(await titles(page), [
+    "Brand new",
+    "gur says 0",
+    "PSG_English says 0",
+    "gur says 1",
+    "PSG_English says 1",
+  ]);
+  assert.equal(log.x.length, 0, "Open RSS was asked without need");
+  await page.click('[data-act="wide"]');
+  const more = await page.innerText("#options");
+  assert.match(more, /Weir credits this month: 83 of 2,000/);
+  assert.match(more, /Posts by Weir/);
+  await act("refresh");
+  await idle(page, log, 2);
+  assert.match(await page.innerText("#info"), /Up to date/);
+  assert.deepEqual(log.errors, []);
+});
+test("X says nothing odd when a tab with no accounts is refreshed", async (t) => {
+  const { page, log, go, act } = await atom(t, {
+    store: { ...unlocked, "x.groups": JSON.stringify({ Empty: [] }) },
+  });
+  await go("x");
+  await act("refresh");
+  await page.waitForTimeout(100);
+  assert.doesNotMatch(await page.innerText("main"), /Invalid|nothing newer/);
+  assert.match(await page.innerText("#posts"), /Add an account/);
+  assert.equal(log.weir.length, 0);
+});
+test("X asks again for the accounts a busy one pushed out", async (t) => {
+  const { page, log, go } = await atom(t, {
+    store: {
+      ...unlocked,
+      "x.groups": JSON.stringify({ A: ["IGN", "gur", "quiet"] }),
+    },
+    weir: (q, call) =>
+      call === 1
+        ? finds({ from: "IGN" }, 8)
+        : { ...finds(q), ...finds({ from: "gur,quiet" }) },
+  });
+  await go("x");
+  await idle(page, log, 2);
+  await page.clock.runFor(5000);
+  assert.deepEqual(
+    log.weir.map((q) => q.from),
+    ["IGN,gur,quiet", "gur,quiet"],
+  );
+  assert.equal((await titles(page)).filter((s) => /^gur/.test(s)).length, 2);
+  assert.deepEqual(log.errors, []);
+});
+test("X turns to Open RSS when Weir cannot answer", async (t) => {
+  const { page, log, go } = await atom(t, {
+    store: pair,
+    weir: () => ({ status: 502 }),
+    x: (n) => says(n),
+  });
+  await go("x");
+  await settleX(page, log, 2);
+  assert.equal(log.weir.length, 1);
+  assert.equal((await titles(page)).length, 8);
+  await page.click('[data-act="wide"]');
+  assert.match(
+    await page.innerText("#options"),
+    /Posts by Weir ↗\s*and Open RSS ↗/,
+  );
+  assert.deepEqual(log.errors, []);
+});
+test("X waits out a busy Weir a few times before it turns away", async (t) => {
+  const { page, log, go } = await atom(t, {
+    store: pair,
+    weir: (q, call) => (call < 3 ? { status: 429, wait: 4 } : finds(q)),
+    x: (n) => says(n),
+  });
+  await go("x");
+  await idle(page, log, 3);
+  assert.equal(log.x.length, 0);
+  assert.equal((await titles(page)).length, 4);
+  assert.deepEqual(log.errors, []);
+});
+test("X stops at the day's share of free credits, and says when more come", async (t) => {
+  let spent = false;
+  const { page, log, go, act } = await atom(t, {
+    store: pair,
+    weir: (q) => (spent ? { status: 402, wait: 36000 } : finds(q)),
+    x: () => ({ status: 429, wait: 3600 }),
+  });
+  await go("x");
+  await idle(page, log, 1);
+  spent = true;
+  await page.clock.fastForward(1900000);
+  await act("refresh");
+  await idle(page, log, 2);
+  assert.match(
+    await page.innerText("#info"),
+    /Today’s free credits are used\. More after .*(am|pm)/,
+  );
+  assert.equal((await titles(page)).length, 4, "saved posts were lost");
+  // Neither Refresh nor a reload asks again before then.
+  await act("refresh");
+  await page.reload();
+  await page.waitForSelector("#posts .line");
+  await page.clock.runFor(5000);
+  assert.equal(log.weir.length, 2);
+  assert.deepEqual(log.errors, []);
+});
+test("X says when its Weir key has run out", async (t) => {
+  const { page, log, go } = await atom(t, {
+    store: pair,
+    weir: () => ({ status: 424, why: 3 }),
+    x: () => ({ status: 429, wait: 3600 }),
+  });
+  await go("x");
+  await settleX(page, log, 1);
+  assert.match(await page.innerText("#info"), /needs a new Weir key/);
+});
+test("an X video waits behind its picture, with the quoted post as text", async (t) => {
+  const poster = "https://pbs.twimg.com/amplify_video_thumb/1/img/a.jpg";
+  const { page, log, go, act } = await atom(t, {
+    store: pair,
+    weir: (q) =>
+      finds(q, 1, {
+        video: "Video · 1:19",
+        images: [poster],
+        quote: { by: "robotaxi", text: "The <b>future</b>" },
+        out: "https://youtu.be/abc?si=1",
+      }),
+    social: (url) =>
+      /pbs\.twimg/.test(url)
+        ? '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'
+        : "post",
+  });
+  await go("x");
+  await idle(page, log, 1);
+  assert.match(await page.innerText("#posts .line"), /Video · 1:19/);
+  assert.equal(log.social.length, 0);
+  await act("open:0");
+  await page.waitForTimeout(100);
+  assert.deepEqual(log.social, [poster + "?name=small"]);
+  assert.match(await page.innerText("#body"), /@robotaxi: The <b>future<\/b>/);
+  assert.equal(
+    await page.locator('.story a:text("Link")').getAttribute("href"),
+    "https://youtu.be/abc?si=1",
+  );
+  assert.equal(await page.innerText('button[data-act="full"]'), "Watch video");
+  // The picture plays it too, as anyone would expect.
+  await page.click("#body img");
+  assert.match(
+    await page.getAttribute("#body iframe", "src"),
+    /platform\.twitter\.com\/embed\/Tweet\.html/,
+  );
+  assert.deepEqual(log.errors, []);
+});
+test("X starts with DiscussingFilm, and without accounts that post too often", async (t) => {
+  const { page, log, go } = await atom(t, {
+    store: unlocked,
+    weir: (q) => finds(q, 1),
+  });
+  await go("x");
+  await idle(page, log, 2);
+  const asked = log.weir.flatMap((q) => q.from.split(","));
+  assert.ok(asked.includes("DiscussingFilm"));
+  // Left out on purpose.
+  assert.ok(!asked.includes("verge") && !asked.includes("IGN"));
+  assert.equal(asked.length, 13);
 });

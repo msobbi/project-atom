@@ -43,3 +43,4 @@ The home screen has one visible change: the clock is 12-hour with a small am/pm 
 - TikTok: likes and favourites from TikTok's official data export can be added once with tiktok.mjs.
 - TikTok: fixed quick flicks being ignored while the next video was waiting to load.
 - Instagram is removed from the dock, library, security policy and tests. It offered no supported way to show a personal feed. README.md explains the change.
+- X: recent public posts from chosen accounts, drawn by Atom in tabs by topic. Reads through Weir's free monthly credits, then Open RSS, then saved posts. Photos, quoted posts, links, bookmarks and spoiler hiding. Videos play in X's own single post frame. A monthly credit count is behind •••.

@@ -19,3 +19,5 @@ The X frame uses allow-same-origin only because it is served from platform.twitt
 /sports and /likes need the same access code. Sport, competition, club and match names are checked against strict patterns, and only documented sportscore.com/api/v1 addresses can be requested, three at a time. Nothing about the user is sent. Betting odds in SportScore's answers are dropped.
 
 TikTok sign-in is only ever on tiktok.com. Atom has no TikTok password field, token or cookie, and cannot see whether the user is signed in there. Likes, saves and interests stay in the browser. The optional tiktok.mjs reads an official export on your own computer and stores only video numbers, as the Worker secret TIKTOK_LIKES. The export itself, including its messages and history, is not copied. Delete that secret to remove them.
+
+/x needs the access code. Account names and times are checked against strict patterns. The Weir key and the Open RSS token are Worker secrets, sent only to api.weirapp.io and openrss.org, never followed to another address and never part of an answer. Only X's own picture addresses and https links are passed on.

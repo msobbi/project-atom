@@ -23,7 +23,7 @@ const starters = {
     ),
   reddit: ["r/soccer", "r/apple", "r/psg", "r/movies", "r/TeslaAustralia"],
 };
-// Sports and Reddit each open on their own file.
+// Sports, X and Reddit each open on their own file.
 function reader() {
   let stop,
     gone = false;
@@ -41,7 +41,7 @@ function reader() {
             library,
             starters.reddit,
           )
-        : route === "reddit"
+        : route !== "sports"
           ? library()
           : ($("main p").textContent = "Sports could not load. Try again.") &&
             0;
@@ -52,8 +52,8 @@ function reader() {
   };
 }
 export function open(library) {
-  // Reddit's library is this screen, one tap away.
-  if (/sp|dd/.test(route) && !library) return reader();
+  // Their library is this screen, one tap away.
+  if (route !== "tiktok" && !library) return reader();
   const app = route,
     tt = app === "tiktok",
     rd = app === "reddit",
@@ -269,7 +269,6 @@ export function open(library) {
     clear();
     index = (i + queue.length) % queue.length;
     const o = queue[index];
-    save("at." + app, o.id);
     document.body.classList.add("viewing");
     $("#player").innerHTML =
       '<div class="screen"></div><aside><small>' +
@@ -412,7 +411,6 @@ export function open(library) {
     target.addEventListener(event, fn, { passive: true });
   // Open on content. The library is one tap away.
   const ready = mode !== "Data Saver" && navigator.onLine;
-  queue = list.filter((o) => o.player);
   let gone = false;
   if (tt)
     load().then(() => {
@@ -420,13 +418,6 @@ export function open(library) {
       draw();
       if (ready && stream.ready()) stream.open();
     });
-  else if (queue.length && ready)
-    show(
-      Math.max(
-        0,
-        queue.findIndex((o) => o.id === get("at." + app, "")),
-      ),
-    );
   return () => {
     gone = true;
     clear();
