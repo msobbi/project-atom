@@ -93,20 +93,20 @@ async function atom(
       return route.fulfill({ status, json }).catch(() => {});
     }
     // Weir is asked first. Without a stub it has no key, as on a fresh Worker.
+    // x(name) gives one account's posts, as part of Weir's single answer.
+    const each = (names) =>
+      Object.fromEntries(names.map((n) => (log.x.push(n), [n, x(n)])));
     if (url.pathname === "/x" && url.searchParams.has("from")) {
       const q = Object.fromEntries(url.searchParams);
       log.weir.push(q);
       const { status = 200, ...json } = weir
         ? await weir(q, log.weir.length)
-        : { status: 424, why: 2 };
+        : x
+          ? { found: each(q.from.split(",")), at: noon + 1e7 }
+          : { status: 424, why: 2 };
       return route.fulfill({ status, json }).catch(() => {});
     }
-    if (url.pathname === "/x" && x) {
-      const name = url.searchParams.get("u");
-      log.x.push(name);
-      const { status = 200, ...json } = await x(name, log.x.length);
-      return route.fulfill({ status, json }).catch(() => {});
-    }
+    if (url.pathname === "/x") log.errors.push("X asked without Weir");
     const r = await worker.fetch(new Request(url), {});
     return route.fulfill({
       status: r.status,
@@ -2163,7 +2163,7 @@ test("if Atom's picks cannot load, your own videos still play", async (t) => {
     /7724966350768353010/,
   );
 });
-// X, drawn by Atom from chosen accounts. Nothing here contacts X or Open RSS.
+// X, drawn by Atom from chosen accounts. Nothing here contacts X or Weir.
 const hour = 3600000,
   noon = Date.parse("2026-12-30T00:00:00Z");
 const said = (by, k, more) => ({
@@ -2176,8 +2176,6 @@ const said = (by, k, more) => ({
 const says = (by, n = 4, more) => ({
   posts: Array.from({ length: n }, (_, k) => said(by, k, more)),
   name: by + " Name",
-  bio: "About " + by,
-  wait: 21600,
 });
 const pair = {
   ...unlocked,
@@ -2210,12 +2208,9 @@ test("X opens on one feed, newest first, and says it is not For You", async (t) 
   assert.match(await page.innerText("#posts"), /Not X’s For You/);
   await act("tab:Apple");
   assert.ok((await titles(page)).every((s) => s.startsWith("gur")));
-  // A current copy is never asked for twice, even when told to refresh.
+  // A new copy is not paid for twice, even when told to refresh.
   await act("refresh");
-  assert.match(
-    await page.innerText("#info"),
-    /nothing newer until about .*(am|pm)/,
-  );
+  assert.match(await page.innerText("#info"), /Up to date/);
   await go("home");
   await go("x");
   await page.clock.runFor(5000);
@@ -2223,15 +2218,20 @@ test("X opens on one feed, newest first, and says it is not For You", async (t) 
   assert.equal(log.social.length, 0, "X itself was contacted");
   assert.deepEqual(log.errors, []);
 });
-test("X spaces its requests and stops when it is closed", async (t) => {
-  const { page, log, go } = await atom(t, { store: pair, x: (n) => says(n) });
+test("X stops asking a busy Weir when it is closed", async (t) => {
+  const { page, log, go } = await atom(t, {
+    store: pair,
+    weir: () => ({ status: 429, wait: 10 }),
+  });
   await go("x");
-  await page.waitForFunction(() => document.querySelector("#posts .line"));
-  assert.equal(log.x.length, 1);
-  await go("home");
-  await page.clock.runFor(20000);
+  await page.waitForFunction(() =>
+    /Loading|busy/.test(document.querySelector("#info").textContent),
+  );
   await page.waitForTimeout(100);
-  assert.equal(log.x.length, 1);
+  await go("home");
+  await page.clock.runFor(60000);
+  await page.waitForTimeout(100);
+  assert.equal(log.weir.length, 1);
   assert.deepEqual(log.errors, []);
 });
 test("an X post opens alone with its photos, saves, and returns to its place", async (t) => {
@@ -2268,7 +2268,7 @@ test("an X post opens alone with its photos, saves, and returns to its place", a
 test("a full X post is X's own frame, sized by X, and gone when left", async (t) => {
   const { page, log, go, act } = await atom(t, {
     store: pair,
-    x: (n) => says(n, 2, { more: true }),
+    x: (n) => says(n, 2, { video: "Video" }),
     social: "<script>onmessage=e=>parent.postMessage(e.data,'*')</script>post",
   });
   await go("x");
@@ -2312,51 +2312,29 @@ test("a full X post is X's own frame, sized by X, and gone when left", async (t)
   assert.ok((await titles(page)).length);
   assert.deepEqual(log.errors, []);
 });
-test("X keeps saved posts, dated, when Open RSS cannot answer", async (t) => {
+test("X keeps saved posts, dated, when Weir cannot answer, and Refresh tries again", async (t) => {
   let down = false;
   const { page, log, go, act } = await atom(t, {
     store: pair,
-    x: (n) => (down ? { status: 429, wait: 3600 } : { ...says(n), wait: 900 }),
+    weir: (q) => (down ? { status: 502 } : finds(q, 4)),
   });
   await go("x");
-  await settleX(page, log, 2);
+  await idle(page, log, 1);
   down = true;
   await go("home");
-  await page.clock.fastForward(1000000);
+  await page.clock.fastForward(1900000);
   await go("x");
-  await settleX(page, log, 3);
+  await idle(page, log, 2);
   assert.match(
     await page.innerText("#info"),
-    /asked Atom to wait until .*(am|pm).*last updated/,
+    /^Weir is busy\. Try again soon\. Showing saved posts, last updated .*(am|pm)\.$/,
   );
   assert.equal((await titles(page)).length, 8);
-  // The wait survives a reload.
-  await page.reload();
-  await page.waitForSelector("#posts .line");
-  await page.clock.runFor(5000);
-  assert.equal(log.x.length, 3);
+  down = false;
+  await act("refresh");
+  await idle(page, log, 3);
+  assert.equal(await page.locator("#info").isVisible(), false);
   assert.deepEqual(log.errors, []);
-});
-test("X names the accounts that failed, and the rest still show", async (t) => {
-  const { page, log, go } = await atom(t, {
-    store: {
-      ...unlocked,
-      "x.groups": JSON.stringify({ A: ["good", "locked", "gone", "broken"] }),
-    },
-    x: (n) =>
-      ({
-        locked: { status: 424 },
-        gone: { status: 404 },
-        broken: { status: 502 },
-      })[n] || says(n),
-  });
-  await go("x");
-  await settleX(page, log, 4);
-  const info = await page.innerText("#info");
-  assert.match(info, /Unavailable now: @broken/);
-  assert.match(info, /Needs the Open RSS token: @locked/);
-  assert.match(info, /Not found: @gone/);
-  assert.equal((await titles(page)).length, 4);
 });
 test("X hides spoilers and replies until asked", async (t) => {
   const { page, log, go, act } = await atom(t, {
@@ -2446,7 +2424,7 @@ test("X accounts and categories can be changed", async (t) => {
   await act("tab:Cooking");
   await act("open:0");
   await act("who:baker");
-  assert.match(await page.innerText("#posts"), /About baker/);
+  assert.match(await page.innerText("#posts"), /baker Name/);
   await act("back");
   assert.match(await page.innerText("#tabs .active"), /Cooking/);
   assert.deepEqual(log.errors, []);
@@ -2509,42 +2487,31 @@ test("X shows one row of words and headlines, nothing else", async (t) => {
   assert.equal(await page.locator("#options").isVisible(), false);
   assert.equal(await page.locator("#info").isVisible(), false);
 });
-test("X tries locked accounts again on Refresh, once the token is added", async (t) => {
-  let token = false;
+test("X says when it has no Weir key, asks once, and starts when there is one", async (t) => {
+  let key = false;
   const { page, log, go, act } = await atom(t, {
-    store: pair,
-    x: (n) => (n === "gur" && !token ? { status: 424 } : says(n)),
+    store: {
+      ...pair,
+      // Left by Open RSS in an earlier version. None of it may hold Weir back.
+      "x.hold": String(noon + 9e9),
+      x: JSON.stringify({
+        gur: { until: noon + 9e9, time: 0, posts: [], old: 2, rss: 1 },
+      }),
+    },
+    weir: (q) => (key ? finds(q, 4) : { status: 424, why: 2 }),
   });
   await go("x");
-  await settleX(page, log, 2);
-  assert.match(await page.innerText("#info"), /Needs the Open RSS token: @gur/);
-  token = true;
-  await act("refresh");
-  await settleX(page, log, 3);
-  assert.equal(log.x[2], "gur");
-  assert.equal((await titles(page))[0], "gur says 0");
-  assert.equal(await page.locator("#info").isVisible(), false);
-});
-
-test("X says when the token is missing, asks once, and starts when it is there", async (t) => {
-  let token = false;
-  const { page, log, go, act } = await atom(t, {
-    // A wait from before the token must not hold it back.
-    store: { ...pair, "x.wait": String(noon + 9e9) },
-    x: (n) => (token ? says(n) : { status: 424, setup: true }),
-  });
-  await go("x");
-  await settleX(page, log, 1);
+  await idle(page, log, 1);
   await page.clock.runFor(5000);
-  assert.equal(log.x.length, 1);
-  assert.match(await page.innerText("#info"), /Add the Open RSS token/);
-  token = true;
+  assert.equal(log.weir.length, 1);
+  assert.match(await page.innerText("#info"), /^X needs a Weir key\.$/);
+  key = true;
   await act("refresh");
-  await settleX(page, log, 3);
+  await idle(page, log, 2);
   assert.equal((await titles(page)).length, 8);
   assert.equal(await page.locator("#info").isVisible(), false);
+  assert.deepEqual(log.errors, []);
 });
-
 // One Weir answer: n posts from each account asked for, newest first.
 const finds = (q, n = 2, more) => ({
   found: Object.fromEntries(
@@ -2570,7 +2537,7 @@ const idle = async (page, log, n) => {
   assert.equal(log.weir.length, n);
   await page.waitForFunction(
     () =>
-      !/^(Loading|Weir is busy)/.test(
+      !/^(Loading|Weir is busy…)/.test(
         document.querySelector("#info").textContent,
       ),
   );
@@ -2598,7 +2565,6 @@ test("X fills several accounts with one Weir search, then asks only for newer po
               },
             },
           },
-    x: (n) => says(n),
   });
   await go("x");
   await idle(page, log, 1);
@@ -2624,11 +2590,11 @@ test("X fills several accounts with one Weir search, then asks only for newer po
     "gur says 1",
     "PSG_English says 1",
   ]);
-  assert.equal(log.x.length, 0, "Open RSS was asked without need");
   await page.click('[data-act="wide"]');
   const more = await page.innerText("#options");
   assert.match(more, /Weir credits this month: 83 of 2,000/);
   assert.match(more, /Posts by Weir/);
+  assert.doesNotMatch(more, /Open RSS/);
   await act("refresh");
   await idle(page, log, 2);
   assert.match(await page.innerText("#info"), /Up to date/);
@@ -2666,32 +2632,13 @@ test("X asks again for the accounts a busy one pushed out", async (t) => {
   assert.equal((await titles(page)).filter((s) => /^gur/.test(s)).length, 2);
   assert.deepEqual(log.errors, []);
 });
-test("X turns to Open RSS when Weir cannot answer", async (t) => {
-  const { page, log, go } = await atom(t, {
-    store: pair,
-    weir: () => ({ status: 502 }),
-    x: (n) => says(n),
-  });
-  await go("x");
-  await settleX(page, log, 2);
-  assert.equal(log.weir.length, 1);
-  assert.equal((await titles(page)).length, 8);
-  await page.click('[data-act="wide"]');
-  assert.match(
-    await page.innerText("#options"),
-    /Posts by Weir ↗\s*and Open RSS ↗/,
-  );
-  assert.deepEqual(log.errors, []);
-});
 test("X waits out a busy Weir a few times before it turns away", async (t) => {
   const { page, log, go } = await atom(t, {
     store: pair,
     weir: (q, call) => (call < 3 ? { status: 429, wait: 4 } : finds(q)),
-    x: (n) => says(n),
   });
   await go("x");
   await idle(page, log, 3);
-  assert.equal(log.x.length, 0);
   assert.equal((await titles(page)).length, 4);
   assert.deepEqual(log.errors, []);
 });
@@ -2700,7 +2647,6 @@ test("X stops at the day's share of free credits, and says when more come", asyn
   const { page, log, go, act } = await atom(t, {
     store: pair,
     weir: (q) => (spent ? { status: 402, wait: 36000 } : finds(q)),
-    x: () => ({ status: 429, wait: 3600 }),
   });
   await go("x");
   await idle(page, log, 1);
@@ -2725,10 +2671,9 @@ test("X says when its Weir key has run out", async (t) => {
   const { page, log, go } = await atom(t, {
     store: pair,
     weir: () => ({ status: 424, why: 3 }),
-    x: () => ({ status: 429, wait: 3600 }),
   });
   await go("x");
-  await settleX(page, log, 1);
+  await idle(page, log, 1);
   assert.match(await page.innerText("#info"), /needs a new Weir key/);
 });
 test("an X video waits behind its picture, with the quoted post as text", async (t) => {

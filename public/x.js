@@ -1,6 +1,5 @@
 // X, drawn by Atom from the public posts of chosen accounts. The Worker reads
-// them through Weir, or Open RSS when Weir cannot answer, so there is no X
-// sign-in or script here. X's own frame loads only when a full post is asked
+// them through Weir, so there is no X sign-in or script here. X's own frame loads only when a full post is asked
 // for. This is never X's For You. The file is loaded only when X is opened, and
 // Atom's own helpers are handed to it.
 let $,
@@ -29,14 +28,11 @@ const starters = {
     Movies: ["DiscussingFilm"],
     News: ["abcnews", "BBCBreaking"],
   },
-  gap = 1500,
   most = 40,
   embed = "https://platform.twitter.com";
-// The waits for Open RSS and for more free Weir credits. Both are stored, so a
-// reload keeps them. Any other trouble with Weir is only remembered for now.
-let hold = 0,
-  rest = 0,
-  last = 0,
+// The wait for more free Weir credits is stored, so a reload keeps it. Any other
+// trouble with Weir is only remembered for now.
+let rest = 0,
   trouble;
 export function open(atom, library) {
   ({
@@ -57,7 +53,6 @@ export function open(atom, library) {
     pager,
     story,
   } = atom);
-  hold = get("x.hold", 0);
   rest = get("x.rest", 0);
   trouble = 0;
   let stop = () => {};
@@ -185,13 +180,7 @@ function read(toLibrary) {
     p.by +
     " · " +
     ago(p.date) +
-    (p.video
-      ? " · " + p.video
-      : p.images
-        ? " · Photo"
-        : p.more
-          ? " · Video or link"
-          : "");
+    (p.video ? " · " + p.video : p.images ? " · Photo" : "");
   function collect() {
     if (tab === "Saved" && !who) return saved;
     return shown()
@@ -213,12 +202,11 @@ function read(toLibrary) {
       btn("Post links", "library") +
       link("My X For You ↗", "https://x.com/home") +
       link("Posts by Weir ↗", "https://weirapp.io/") +
-      link("and Open RSS ↗", "https://openrss.org/") +
       (use.resets > Date.now() ? "<a>" + use.text + "</a>" : "");
     rows = collect();
     if (offset >= rows.length) offset = 0;
     const end = Math.min(rows.length, offset + size),
-      { name, bio } = who ? entry(who) : {};
+      { name } = who ? entry(who) : {};
     $("#posts").innerHTML =
       (who
         ? '<div class="story"><h2>' +
@@ -226,7 +214,6 @@ function read(toLibrary) {
           "</h2><small>@" +
           esc(who) +
           "</small>" +
-          (bio ? "<p>" + esc(bio) + "</p>" : "") +
           "</div>"
         : "") +
       rows
@@ -275,11 +262,7 @@ function read(toLibrary) {
           ? "<p>@" + esc(p.quote.by) + ": " + esc(p.quote.text) + "</p>"
           : "") +
         "</div>",
-      btn(
-        p.video ? "Watch video" : "Full post",
-        "full",
-        !!(p.video || p.more),
-      ) +
+      btn(p.video ? "Watch video" : "Full post", "full", !!p.video) +
         btn(kept() ? "Saved ✓" : "Save", "save") +
         btn("@" + p.by, "who:" + p.by) +
         (out ? link("Link ↗", out) : "") +
@@ -442,13 +425,7 @@ function read(toLibrary) {
       wake = done;
       sleeping = setTimeout(done, ms);
     });
-  // Every request to the Worker passes here. Open RSS asks for space between.
   async function ask(query) {
-    const rss = query[0] === "u",
-      wait = last + gap - Date.now();
-    if (rss && wait > 0) await pause(wait);
-    if (!live) throw 0;
-    if (rss) last = Date.now();
     const one = new AbortController(),
       end = () => one.abort(),
       timer = setTimeout(end, 25000);
@@ -461,38 +438,27 @@ function read(toLibrary) {
       const { status } = r,
         body = status === 403 ? {} : await r.json();
       if (body.use) save("x.use", body.use);
-      if (rss && status === 429)
-        save("x.hold", (hold = Date.now() + body.wait * 1000));
       return { status, body };
     } finally {
       clearTimeout(timer);
       ctrl.signal.removeEventListener("abort", end);
     }
   }
-  // Without an answer the saved posts stay, still dated when they arrived. at
-  // is how far Weir has looked, so that only newer posts are paid for.
-  function keep(name, wait, body, why) {
-    const { posts, time = 0, name: called, bio, at, rss } = entry(name),
+  // at is how far Weir has looked, so that only newer posts are paid for.
+  function keep(name, { posts, name: called, at }) {
+    const had = entry(name),
+      now = Date.now(),
       seen = {};
     cache[name.toLowerCase()] = {
-      until: Date.now() + wait * 1000,
-      ...(body
-        ? {
-            time: Date.now(),
-            posts: (body.at
-              ? body.posts.concat(posts)
-              : at
-                ? posts.concat(body.posts)
-                : body.posts
-            )
-              .filter((p) => !seen[p.id] && (seen[p.id] = 1))
-              .sort((a, b) => b.date - a.date)
-              .slice(0, 20),
-            name: body.name || called,
-            bio: body.bio || bio,
-            ...(body.at ? { at: body.at } : { at, rss: 1 }),
-          }
-        : { time, posts, name: called, bio, at, rss, old: why || 1 }),
+      until: now + 18e5,
+      time: now,
+      posts: posts
+        .concat(had.posts)
+        .filter((p) => !seen[p.id] && (seen[p.id] = 1))
+        .sort((a, b) => b.date - a.date)
+        .slice(0, 20),
+      name: called || had.name,
+      at,
     };
     const newest = Object.keys(cache)
       .sort((a, b) => cache[b].time - cache[a].time)
@@ -500,17 +466,16 @@ function read(toLibrary) {
     cache = Object.fromEntries(newest.map((k) => [k, cache[k]]));
     save("x", cache);
   }
+  // An account Weir has not read yet, or not for half an hour.
+  const due = (n) => !(entry(n).at && entry(n).until > Date.now());
   // One search covers up to ten accounts. Anyone a busy account pushed out is
   // asked for again without it.
   async function search(asked) {
     let tries = 0,
-      queue = shown().filter((n) => {
-        const { until, rss, time } = entry(n);
-        return (
-          !(until > Date.now()) || (asked && (rss || Date.now() - time > 12e4))
-        );
-      });
-    if (asked && trouble === 1) trouble = 0;
+      queue = shown().filter(
+        (n) => due(n) || (asked && Date.now() - entry(n).time > 12e4),
+      );
+    if (asked) trouble = 0;
     while (live && queue.length && !trouble && !again && rest <= Date.now()) {
       const fresh = !entry(queue[0]).at,
         names = queue.filter((n) => !entry(n).at === fresh).slice(0, 10);
@@ -525,13 +490,13 @@ function read(toLibrary) {
             (get("x.replies", false) ? "&replies=1" : ""),
         ));
       } catch (e) {
-        // No answer at all. Open RSS is next.
+        // No answer at all. The saved posts stay.
       }
       if (!live) return;
       if (status === 403) return true;
       if (status === 200) {
         const { found, at } = body;
-        for (const n in found) keep(n, 1800, { ...found[n], at });
+        for (const n in found) keep(n, { ...found[n], at });
         queue = queue.filter((n) => !found[n]);
         tries = 0;
         if (!scrollY && !offset) draw();
@@ -546,48 +511,9 @@ function read(toLibrary) {
     if (!get("key", "")) return lock(true);
     if (busy) return (again = true);
     if (!navigator.onLine) return say("Offline. " + since());
-    // A locked account is worth asking again as soon as someone says so.
-    const due = () =>
-      shown().filter(
-        (n) => !(entry(n).until > Date.now()) || (asked && entry(n).old === 2),
-      );
-    const tries = {},
-      began = Date.now();
+    const began = Date.now();
     busy = true;
-    let denied = await search(asked),
-      setup = false,
-      queue = due();
-    if (!live) return;
-    while (live && queue.length && !denied && !again && hold <= Date.now()) {
-      const n = queue.shift();
-      say("Loading @" + n + "…", rows.length);
-      try {
-        const { status, body } = await ask("u=" + n);
-        if (!live) return;
-        if (status === 403) denied = true;
-        else if (body.setup) {
-          setup = true;
-          break;
-        } else if (status === 200 && body.preparing) {
-          // Open RSS builds a feed on its first request. Look again shortly.
-          if ((tries[n] = (tries[n] || 0) + 1) < 5) {
-            queue.push(n);
-            if (queue.length === 1) await pause(4000);
-            continue;
-          }
-          keep(n, 900);
-        } else if (status === 200) {
-          keep(n, Math.max(900, body.wait), body);
-          // Nothing moves under a finger that is already reading.
-          if (!scrollY && !offset) draw();
-        } else if (status === 429) break;
-        else if (status === 424) keep(n, 21600, 0, 2);
-        else keep(n, status === 404 ? 86400 : 900, 0, status === 404 ? 3 : 1);
-      } catch (e) {
-        if (!live) return;
-        keep(n, 0);
-      }
-    }
+    const denied = await search(asked);
     if (!live) return;
     busy = false;
     if (again) {
@@ -600,46 +526,22 @@ function read(toLibrary) {
       return say("Check your access code.");
     }
     if (!scrollY) draw();
-    if (setup)
-      return say(since() + "Add the Open RSS token to Atom, then Refresh.");
-    const late = asked || shown().some((n) => !(entry(n).until > Date.now())),
-      why =
-        late && rest > Date.now()
-          ? "Today’s free credits are used. More after " + clock(rest) + ". "
-          : trouble === 3
-            ? "X needs a new Weir key. "
-            : late && hold > Date.now()
-              ? (trouble === 1 ? "Weir did not answer. " : "") +
-                "Open RSS asked Atom to wait until " +
-                clock(hold) +
-                ". "
-              : "",
-      off = shown().filter((n) => entry(n).old),
-      kind = (k) =>
-        off
-          .filter((n) => entry(n).old === k)
-          .map((n) => "@" + n)
-          .join(", ");
-    // Nothing was due, or nothing came.
-    const same =
-      asked && shown()[0] && shown().every((n) => entry(n).time < began);
-    const bad = why || off.length;
+    const why =
+        !asked && !shown().some(due)
+          ? ""
+          : rest > Date.now()
+            ? "Today’s free credits are used. More after " + clock(rest) + ". "
+            : [
+                "",
+                "Weir is busy. Try again soon. ",
+                "X needs a Weir key. ",
+                "X needs a new Weir key. ",
+              ][trouble],
+      // Nothing was due.
+      same = asked && shown()[0] && shown().every((n) => entry(n).time < began);
     say(
-      bad
-        ? why +
-            (why || kind(1) ? since() : "") +
-            (kind(1) ? "Unavailable now: " + kind(1) + ". " : "") +
-            (kind(2) ? "Needs the Open RSS token: " + kind(2) + ". " : "") +
-            (kind(3) ? "Not found: " + kind(3) + "." : "")
-        : !same
-          ? "Updated"
-          : "Up to date." +
-            (shown().every((n) => entry(n).rss)
-              ? " Open RSS has nothing newer until about " +
-                clock(Math.min(...shown().map((n) => entry(n).until))) +
-                "."
-              : ""),
-      !bad && !same && rows.length,
+      why ? (why + since()).trim() : same ? "Up to date." : "Updated",
+      !why && !same && rows.length,
     );
   }
   const auto = () => mode !== "Data Saver" && refresh();

@@ -124,7 +124,7 @@ Atom draws recent public posts from chosen accounts itself. It is not X's For Yo
 |Source|Result|Use|
 |---|---|---|
 |[Weir](https://weirapp.io/pricing)|2,000 free credits a month with no card, and a hard stop when they run out. Returned genuine recent posts, also through Cloudflare.|First|
-|[Open RSS](https://openrss.org/)|Needs a free token. Returned recent posts from a home connection. It has answered 503 to requests from Cloudflare.|Second|
+|[Open RSS](https://openrss.org/)|Needs a free token. Returned recent posts from a home connection. It has answered 503 to requests from Cloudflare, so it was tried and taken out.|No|
 |X timeline embeds|Lists stop with "hydrateRoot is not a function". Account timelines answered 429.|No|
 |X single post embed|Works.|Videos and full posts|
 |[Bright Data](https://brightdata.com/products/web-scraper/twitter)|Sells CAPTCHA and bot-check bypass, and its [free tier](https://docs.brightdata.com/general/account/billing-and-pricing/free-tier) has no automatic stop.|No|
@@ -134,7 +134,7 @@ Atom draws recent public posts from chosen accounts itself. It is not X's For Yo
 - Weir is [not licensed by X](https://weirapp.io/about) and does not say how it collects posts. Its own [article](https://weirapp.io/blog/how-to-scrape-twitter) says X's terms forbid scraping. Anyone hosting a copy should decide whether that suits them. Without a Weir key, Atom never contacts it.
 - One search covers up to ten accounts and asks only for posts newer than the last look. Atom looks when X is opened, at most every half hour by itself. Nothing polls.
 - Free credits are spread over the month: 200 to start with, then an even share of the rest for each day. Atom stops at that share, and does not search at all on an account that holds bought credits. The monthly count is behind •••.
-- [Paying accounts are served first](https://weirapp.io/status), so a free search may have to wait. Atom asks again a few times, then turns to Open RSS, then to saved posts with their time.
+- [Paying accounts are served first](https://weirapp.io/status), so a free search may have to wait. Atom asks again a few times, then shows saved posts with their time.
 - Accounts that post very often use the most credits, so they are left out of the starting list.
 
 ## RedListen for Reddit, 1 January 2027

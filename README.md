@@ -74,7 +74,7 @@ Then open http://127.0.0.1:4173. Sports needs no code. To use News, Reddit and X
 
 `npm test` covers the Worker and link handling. `npm run resilience` drives Chrome through swiping, live scores, stalled feeds, lost connections, damaged storage and refused sound, with every outside service stubbed. The other scripts run against the local server by default. Some, such as `integration.mjs` and `x-test.mjs`, contact the real services. TikTok limits local addresses, so it often reports that it is busy there.
 
-A few optional helpers run once on your own computer. `redlisten.mjs` checks a free RedListen key for Reddit and stores it on your Worker. `newsblur.mjs` connects a free NewsBlur account as its fallback. `tiktok.mjs` adds the likes and favourites from TikTok's official data export. `weir.mjs` checks a free Weir key for X and stores it on your Worker. `xfeeds.mjs` checks an Open RSS token.
+A few optional helpers run once on your own computer. `redlisten.mjs` checks a free RedListen key for Reddit and stores it on your Worker. `newsblur.mjs` connects a free NewsBlur account as its fallback. `tiktok.mjs` adds the likes and favourites from TikTok's official data export. `weir.mjs` checks a free Weir key for X and stores it on your Worker.
 
 To host your own copy, `deploy.mjs` publishes to Cloudflare Workers using `CF_ACCOUNT_ID`, `CF_API_TOKEN` and `NEWS_KEY` from the environment. It replaces any Worker named `atom-preview`, or `project-atom` when `ATOM_PRODUCTION=yes` is set.
 
@@ -92,7 +92,7 @@ Atom relies on other people's work. Thank you to all of them.
 
 - Scores, tables, line-ups and statistics are [Powered by SportScore](https://sportscore.com/), through its free API.
 - Reddit posts and comments arrive through [RedListen](https://redlisten.com/), within its free plan. It is independent and not affiliated with Reddit. [NewsBlur](https://newsblur.com/), an open source reader, is the fallback, then [Open RSS](https://openrss.org/), a nonprofit that runs on [donations](https://openrss.org/donate). The posts belong to the Reddit users who wrote them, and each one names its author and links to the original.
-- X posts arrive through [Weir](https://weirapp.io/), an independent service, within its free monthly credits, with [Open RSS](https://openrss.org/) as the fallback. Weir is [not affiliated with or licensed by X](https://weirapp.io/about). The posts belong to the people who wrote them, and each one links to the original.
+- X posts arrive through [Weir](https://weirapp.io/), an independent service, within its free monthly credits. Weir is [not affiliated with or licensed by X](https://weirapp.io/about). The posts belong to the people who wrote them, and each one links to the original.
 - Headlines come from the public feeds of The Guardian, BBC News and BBC Sport, ABC News, The Age, The Sydney Morning Herald, Ars Technica, TechCrunch, 9to5Mac, WIRED, PSG Talk, MacRumors, SlashFilm, Variety, The Driven and Teslarati. Every story links to its publisher.
 - TikTok and X posts play in those services' own players. The videos belong to their creators.
 

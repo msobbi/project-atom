@@ -547,7 +547,7 @@ async function openRss({ r, sort, id, slug }, env) {
 // spent: 200 to start with, then an even share of the rest for each day. An
 // account that holds anything bought is left alone, so no bill can start here.
 async function weirPosts(params, env) {
-  const names = params.get("from").split(","),
+  const names = (params.get("from") || "").split(","),
     since = params.get("since"),
     now = Date.now();
   if (
@@ -705,68 +705,6 @@ function weirPost(p) {
       ...(p.inReplyToId && { reply: true }),
     }
   );
-}
-// Public posts from one X account, through Open RSS. X itself is never asked.
-const xBase = "https://openrss.org/feed/x.com/";
-async function xPosts(params, env) {
-  const name = params.get("u") || "";
-  if (!/^\w{1,15}$/.test(name)) return [400, {}];
-  // Open RSS turns a hosted reader away without one, so do not trouble it.
-  if (!env.OPENRSS_TOKEN) return [424, { setup: true }];
-  const [status, body] = await rss(xBase + name, xBase, env.OPENRSS_TOKEN);
-  if (status !== 200) return [status, body];
-  const { xml, wait } = body,
-    [head, ...items] = xml.split("<item>", 41),
-    raw = (s, k) =>
-      ((s.split("<" + k + ">")[1] || "").split("</" + k + ">")[0] || "")
-        .replace(/^\s*<!\[CDATA\[/, "")
-        .replace(/\]\]>\s*$/, "");
-  const posts = items
-    .map((s) => {
-      const html = raw(s, "description"),
-        [, by, id] =
-          /^https:\/\/x\.com\/(\w{1,15})\/status\/(\d{1,22})$/.exec(
-            raw(s, "link"),
-          ) || [],
-        images = [
-          ...html.matchAll(
-            /<img src="(https:\/\/pbs\.twimg\.com\/[\w/-]+\.(?:jpg|png))"/g,
-          ),
-        ].map((m) => m[1]),
-        whole = decode(
-          html
-            .replace(/<(script|style)[\s\S]*?<\/\1>/g, "")
-            .replace(/\s+/g, " ")
-            .replace(/ ?<br ?\/?> ?/g, "\n")
-            .replace(/<[^>]+>/g, ""),
-        )
-          .replace(/\n{3,}/g, "\n\n")
-          .trim(),
-        // X ends a post with a short link to its own photo, video or quote.
-        text = whole.replace(/\s*https:\/\/t\.co\/\w+$/, "");
-      return {
-        id,
-        by,
-        date: Date.parse(raw(s, "pubDate")),
-        text: text.slice(0, 4000),
-        ...(images.length && { images: images.slice(0, 4) }),
-        ...(!images.length && text !== whole && { more: true }),
-        ...(text.startsWith("@") && { reply: true }),
-      };
-    })
-    .filter((p) => p.id && p.date && (p.text || p.images || p.more));
-  return [
-    200,
-    {
-      posts: posts.slice(0, 20),
-      wait,
-      name: clean(raw(head, "title"))
-        .replace(/ \(@\w+\)$/, "")
-        .slice(0, 60),
-      bio: clean(raw(head, "description")).slice(0, 300),
-      ...(!posts.length && xml.includes("<generating>") && { preparing: true }),
-    },
-  ];
 }
 // Scores from SportScore's documented free API. Its terms ask for a named
 // program, a visible credit and caching, and forbid passing the raw data on,
@@ -1102,8 +1040,10 @@ export default {
     if (p === "/x") {
       if (!env.NEWS_KEY || req.headers.get("X-Atom-Key") !== env.NEWS_KEY)
         return send("Private", "text/plain", 403);
-      const read = params.has("from") ? weirPosts : xPosts,
-        [status, body] = await read(params, env).catch(() => [502, {}]);
+      const [status, body] = await weirPosts(params, env).catch(() => [
+        502,
+        {},
+      ]);
       return send(JSON.stringify(body), "application/json", status);
     }
     // Your own likes, from TikTok's data export. See tiktok.mjs.

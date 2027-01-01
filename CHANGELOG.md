@@ -46,3 +46,4 @@ The home screen has one visible change: the clock is 12-hour with a small am/pm 
 - X: recent public posts from chosen accounts, drawn by Atom in tabs by topic. Reads through Weir's free monthly credits, then Open RSS, then saved posts. Photos, quoted posts, links, bookmarks and spoiler hiding. Videos play in X's own single post frame. A monthly credit count is behind •••.
 - Sports: opens without an access code, since its scores are public.
 - Reddit: today's most upvoted posts through RedListen's free plan, with NewsBlur and Open RSS behind it. A quiet community adds the week's best.
+- X: reads only through Weir, then saved posts. Open RSS is gone from X, as it refuses Atom's server. It stays as Reddit's last fallback.

@@ -1339,333 +1339,55 @@ test("imported likes stay behind the access code", async () => {
     { ids: [] },
   );
 });
-test("the X checker understands every way a token can be written", async () => {
-  const { recipe } = await import("./xfeeds.mjs");
-  const to = (text, lead) => recipe(text, lead).ask("x.com/PSG_English");
-  const feed = "https://openrss.org/feed/x.com/PSG_English";
-  // A whole address, whatever feed it was written for.
-  for (const site of [
-    "x.com/Tesla",
-    "feed/x.com/Tesla",
-    "www.reddit.com/r/psg",
-  ])
-    assert.equal(
-      to("https://openrss.org/" + site + "?key=pretend123").url,
-      feed + "?key=pretend123",
-    );
-  assert.equal(
-    to(" openrss.org/pretend123/x.com/Tesla ").url,
-    "https://openrss.org/pretend123/x.com/PSG_English",
-  );
-  assert.deepEqual(to("https://me:pretend123@openrss.org/x.com/Tesla"), {
-    url: feed,
-    headers: { Authorization: "Basic " + btoa("me:pretend123") },
+test("X is private and reads accounts only through Weir", async (t) => {
+  const asked = t.mock.method(globalThis, "fetch", async () => {
+    throw Error("no request expected");
   });
-  // Only the part to add.
-  assert.equal(to("?key=pretend123").url, feed + "?key=pretend123");
-  assert.equal(to("key=pretend123").url, feed + "?key=pretend123");
-  assert.deepEqual(to("Authorization: Bearer pretend123"), {
-    url: feed,
-    headers: { Authorization: "Bearer pretend123" },
-  });
-  // The token alone needs the words that go before it.
-  assert.equal(recipe("pretend123"), null);
-  assert.equal(to("pretend123", "?key=").url, feed + "?key=pretend123");
-  assert.equal(to("pretend123", "X-Token:").headers["X-Token"], "pretend123");
-  // No token, or another site: never sent.
-  for (const bad of [
-    "",
-    "https://openrss.org/x.com/Tesla",
-    "https://example.com/x.com/Tesla?key=pretend123",
-    "http://openrss.org/x.com/Tesla?key=pretend123",
-  ])
-    assert.throws(() => recipe(bad));
-});
-test("the X checker reads dates honestly and never shows the token", async () => {
-  const { recipe, read, check } = await import("./xfeeds.mjs");
-  const now = Date.parse("2027-01-01T06:00:00Z");
-  const atom =
-    '<feed><link href="https://openrss.org/feed/x.com/a?key=pretend123"/><entry><title>Old &amp; gone</title><published>2024-01-01T00:00:00Z</published></entry><entry><title>New</title><updated>2027-01-01T05:00:00Z</updated></entry></feed>';
-  assert.deepEqual(
-    read(atom).map((p) => p.title),
-    ["New", "Old & gone"],
-  );
-  assert.equal(
-    read(
-      "<rss><item><title><![CDATA[Hi]]></title><pubDate>Fri, 01 Jan 2027 05:00:00 GMT</pubDate></item></rss>",
-    )[0].title,
-    "Hi",
-  );
-  const asked = [];
-  const run = (reply, names = ["a", "b"]) =>
-    check(recipe("?key=pretend123"), names, {
-      now,
-      pause: 0,
-      fetch: async (url, options) => {
-        asked.push([url, options.redirect]);
-        return reply();
-      },
-    });
-  const good = await run(() => new Response(atom));
-  assert.equal(good.recent, 2);
-  assert.match(good.lines[0], /@a: 2 posts, newest 1 hour old/);
-  assert(!JSON.stringify(good).includes("pretend123"));
-  assert(asked.every(([, r]) => r === "manual"));
-  // A refusal stops at once and is not reported as working.
-  asked.length = 0;
-  const no = await run(() => new Response("<html>", { status: 503 }));
-  assert.equal(no.recent, 0);
-  assert.equal(asked.length, 1);
-  assert.match(no.lines[0], /503/);
-  // The token never follows a redirect to another site.
-  asked.length = 0;
-  await run(
-    () =>
-      new Response(null, {
-        status: 302,
-        headers: { Location: "https://example.com/?key=pretend123" },
-      }),
-  );
-  assert(asked.every(([u]) => u.startsWith("https://openrss.org/")));
-  // Old posts count as old.
-  const old = await run(() => new Response(atom.replace(/2027/g, "2025")));
-  assert.equal(old.recent, 0);
-});
-test("the X checker needs only one hidden paste", async () => {
-  const { guesses, find } = await import("./xfeeds.mjs");
-  const urls = (text) => guesses(text).map((r) => r.ask("x.com/a").url);
-  const token = "pretend0123456789abcdef";
-  // The token alone, with or without other lines around it.
-  for (const text of [
-    token,
-    "Your token\n\n" + token + "\n",
-    "Token: " + token,
-  ]) {
-    assert.deepEqual(urls(text), [
-      "https://openrss.org/feed/x.com/a?token=" + token,
-    ]);
-  }
-  // A whole email: what it shows is tried first.
-  assert.equal(
-    urls(
-      "Hi! Add it like this: https://openrss.org/x.com/Tesla?auth=" +
-        token +
-        ".\nThanks",
-    )[0],
-    "https://openrss.org/feed/x.com/a?auth=" + token,
-  );
-  assert.equal(
-    urls("Add ?auth=" + token + " to the end of a feed.")[0],
-    "https://openrss.org/feed/x.com/a?auth=" + token,
-  );
-  // Nothing that looks like a token, and no other site's links.
-  assert.deepEqual(guesses("hello there"), []);
-  assert(
-    !urls("https://example.com/x.com/a?u=" + token).some((u) =>
-      u.includes("example"),
-    ),
-  );
-  // Each way is tried once on an account that needs the token.
-  const asked = [];
-  const both = "?auth=" + token + "\n" + token;
-  const found = await find(guesses(both), "a", {
-    pause: 0,
-    fetch: async (url) => {
-      asked.push(url);
-      return url.includes("?token=")
-        ? new Response(
-            "<item><title>Hi</title><pubDate>Fri, 01 Jan 2027 05:00:00 GMT</pubDate></item>",
-          )
-        : new Response("", { status: 503 });
-    },
-  });
-  assert.equal(
-    found.ask("x.com/a").url,
-    "https://openrss.org/feed/x.com/a?token=" + token,
-  );
-  assert.equal(asked.length, 2);
-  assert.equal(
-    await find(guesses(token), "a", {
-      pause: 0,
-      fetch: async () => new Response("", { status: 503 }),
-    }),
-    null,
-  );
-});
-// X posts, in the shape Open RSS sends them.
-const tweet = (n, html, by = "PSG_English") =>
-  "<item><description><![CDATA[" +
-  html +
-  "]]></description><title><![CDATA[" +
-  html.slice(0, 40) +
-  "…]]></title><pubDate>Thu, 31 Dec 2026 1" +
-  n +
-  ":00:00 GMT</pubDate><link><![CDATA[https://x.com/" +
-  by +
-  "/status/21383670523394297" +
-  n +
-  "]]></link><dc:creator><![CDATA[" +
-  by +
-  "]]></dc:creator></item>";
-const xFeed = (...items) =>
-  '<rss version="2.0"><channel><title><![CDATA[Paris Saint-Germain (@PSG_English)]]></title><description><![CDATA[Official account &amp; news]]></description>' +
-  items.join("") +
-  "</channel></rss>";
-const short = (id) =>
-  '<a href="https://t.co/' + id + '">https://t.co/' + id + "</a>";
-const photo = (id) =>
-  '<br /><br /><img src="https://pbs.twimg.com/media/' + id + '.jpg" />';
-const keyed = [secret[0], { ...secret[1], OPENRSS_TOKEN: "pretend" }];
-test("X is private and only asks Open RSS for well-formed accounts", async (t) => {
-  const asked = [];
-  t.mock.method(globalThis, "fetch", async (url, o) => {
-    asked.push(url);
-    assert.equal(o.redirect, "manual");
-    assert.match(
-      o.headers["User-Agent"],
-      /^AtomReader\/\S+ \(personal feed reader\)$/,
-    );
-    return new Response(xFeed(tweet(1, "Hi")));
-  });
-  assert.equal((await request("/x?u=PSG_English")).status, 403);
-  for (const bad of [
-    "",
-    "?u=",
-    "?u=a/b",
-    "?u=../x",
-    "?u=sixteen_letters_",
-    "?u=a%26b",
-  ])
-    assert.equal((await request("/x" + bad, ...keyed)).status, 400, bad);
-  assert.equal(asked.length, 0);
-  assert.equal((await request("/x?u=PSG_English", ...keyed)).status, 200);
-  assert.deepEqual(asked, [
-    "https://openrss.org/feed/x.com/PSG_English?token=pretend",
-  ]);
-  // Without a token Open RSS refuses a hosted reader, so it is not asked.
-  asked.length = 0;
-  const r = await request("/x?u=PSG_English", ...secret);
-  assert.deepEqual([r.status, await r.json()], [424, { setup: true }]);
-  assert.equal(asked.length, 0);
-});
-test("X posts keep their words, photos and time, and nothing unsafe", async (t) => {
-  t.mock.method(
-    globalThis,
-    "fetch",
-    async () =>
-      new Response(
-        xFeed(
-          tweet(
-            5,
-            "Next goal wins &amp; more.<br /><br />&lt;b&gt;Really&lt;/b&gt; " +
-              short("abc") +
-              photo("Ha1") +
-              photo("Ha-2_x"),
-          ),
-          tweet(4, "Watch this " + short("vid")),
-          tweet(3, "@someone Holiday break"),
-          tweet(
-            2,
-            "Read " +
-              short("one") +
-              " first" +
-              '<img src="https://evil.example/a.jpg" /><script>bad()</script>',
-          ),
-          tweet(1, "Not theirs").replace(
-            "https://x.com/",
-            "https://evil.example/",
-          ),
-        ),
-        { headers: { "cache-control": "public,max-age=22283", age: "283" } },
-      ),
-  );
-  const body = await (await request("/x?u=PSG_English", ...keyed)).json();
-  assert.equal(body.name, "Paris Saint-Germain");
-  assert.equal(body.bio, "Official account & news");
-  assert.equal(body.wait, 22000);
-  assert.deepEqual(body.posts, [
-    {
-      id: "213836705233942975",
-      by: "PSG_English",
-      date: Date.parse("2026-12-31T15:00:00Z"),
-      text: "Next goal wins & more.\n\n<b>Really</b>",
-      images: [
-        "https://pbs.twimg.com/media/Ha1.jpg",
-        "https://pbs.twimg.com/media/Ha-2_x.jpg",
-      ],
-    },
-    {
-      id: "213836705233942974",
-      by: "PSG_English",
-      date: Date.parse("2026-12-31T14:00:00Z"),
-      text: "Watch this",
-      more: true,
-    },
-    {
-      id: "213836705233942973",
-      by: "PSG_English",
-      date: Date.parse("2026-12-31T13:00:00Z"),
-      text: "@someone Holiday break",
-      reply: true,
-    },
-    {
-      id: "213836705233942972",
-      by: "PSG_English",
-      date: Date.parse("2026-12-31T12:00:00Z"),
-      text: "Read https://t.co/one first",
-    },
-  ]);
+  const env = { ...secret[1], OPENRSS_TOKEN: "pretend", WEIR_KEY: "pretend" };
+  assert.equal((await request("/x?from=Tesla", {}, env)).status, 403);
+  for (const bad of ["", "?u=PSG_English", "?from=", "?from=../x"])
+    assert.equal((await request("/x" + bad, secret[0], env)).status, 400, bad);
+  assert.equal(asked.mock.callCount(), 0);
 });
 test("the Open RSS token goes only to Open RSS and never to the browser", async (t) => {
   const token = "pretend0123456789",
+    base = "https://openrss.org/feed/www.reddit.com/r/",
+    env = { NEWS_KEY: "test", OPENRSS_TOKEN: token },
     asked = [];
-  const env = { NEWS_KEY: "test", OPENRSS_TOKEN: token };
   let reply;
   t.mock.method(globalThis, "fetch", async (url) => {
     asked.push(url);
     return reply(url);
   });
-  const ask = (path) => request(path, secret[0], env);
-  reply = () =>
-    new Response(
-      xFeed(tweet(1, "Hi")).replace(
-        "<channel>",
-        "<channel><atom:link href='https://openrss.org/feed/x.com/a?token=" +
+  const ask = () => request("/reddit?r=soccer&sort=top", secret[0], env),
+    feed = () =>
+      new Response(
+        "<link href='" +
+          base +
+          "a?token=" +
           token +
-          "'/>",
-      ),
-    );
-  let r = await ask("/x?u=PSG_English");
-  assert.equal(
-    asked[0],
-    "https://openrss.org/feed/x.com/PSG_English?token=" + token,
-  );
+          "'/>" +
+          atomFeed(entry(1, "")),
+      );
+  reply = feed;
+  let r = await ask();
+  assert.equal(r.status, 200);
+  assert.deepEqual(asked, [base + "soccer/top/?t=day&token=" + token]);
   assert(!(JSON.stringify([...r.headers]) + (await r.text())).includes(token));
-  // Reddit's second provider is the same service.
-  asked.length = 0;
-  await ask("/reddit?r=soccer&sort=top");
-  assert.equal(
-    asked[0],
-    "https://openrss.org/feed/www.reddit.com/r/soccer/top/?t=day&token=" +
-      token,
-  );
   // A corrected address keeps one token. Another site gets none.
   asked.length = 0;
   reply = (url) =>
     asked.length === 1
       ? new Response(null, {
           status: 301,
-          headers: { Location: url.replace("psg_english", "PSG_English") },
+          headers: { Location: url.replace("soccer", "Soccer") },
         })
-      : new Response(xFeed(tweet(1, "Hi")));
-  assert.equal((await ask("/x?u=psg_english")).status, 200);
-  assert.equal(
-    asked[1],
-    "https://openrss.org/feed/x.com/PSG_English?token=" + token,
-  );
+      : feed();
+  assert.equal((await ask()).status, 200);
+  assert.equal(asked[1], base + "Soccer/top/?t=day&token=" + token);
   for (const to of [
     "https://evil.example/",
-    "https://openrss.org/feed/www.reddit.com/r/psg/",
+    "https://openrss.org/feed/x.com/a",
   ]) {
     asked.length = 0;
     reply = () =>
@@ -1673,36 +1395,9 @@ test("the Open RSS token goes only to Open RSS and never to the browser", async 
         status: 302,
         headers: { Location: to + "?token=" + token },
       });
-    r = await ask("/x?u=PSG_English");
-    assert.equal(r.status, 502);
+    assert.equal((await ask()).status, 502);
     assert.equal(asked.length, 1);
   }
-});
-test("X says plainly when it must wait, needs the token or has nothing", async (t) => {
-  let reply;
-  t.mock.method(globalThis, "fetch", async () => reply);
-  const ask = async () => {
-    const r = await request("/x?u=PSG_English", ...keyed);
-    return [r.status, await r.json()];
-  };
-  reply = new Response("", { status: 429, headers: { "Retry-After": "300" } });
-  assert.deepEqual(await ask(), [429, { wait: 300 }]);
-  reply = new Response("", { status: 503, headers: { "Retry-After": "3600" } });
-  assert.deepEqual(await ask(), [429, { wait: 3600 }]);
-  reply = new Response('<form action="/feed/token" method="POST">', {
-    status: 503,
-  });
-  assert.deepEqual(await ask(), [424, {}]);
-  reply = new Response("", { status: 404 });
-  assert.deepEqual(await ask(), [404, {}]);
-  reply = new Response("<rss><generating>true</generating></rss>", {
-    headers: { "cache-control": "max-age=4" },
-  });
-  assert.deepEqual((await ask())[1].preparing, true);
-  t.mock.method(globalThis, "fetch", async () => {
-    throw Error("down");
-  });
-  assert.deepEqual(await ask(), [502, {}]);
 });
 const weirPost = (id, by, date, text = "Hello") => ({
     id,
