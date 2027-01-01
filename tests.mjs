@@ -680,6 +680,278 @@ test("the NewsBlur session never reaches the browser", async (t) => {
   for (const bad of ["feed=1x", "feed=-1", "feed=", "feed=1/../2"])
     assert.equal((await ask("r=psg&" + bad))[0], 400, bad);
 });
+// RedListen's answers, in the listing format Reddit's own API used.
+const voted = { ...signed, REDLISTEN_KEY: "rl_live_pretend" };
+const listed = (id, more = {}) => ({
+  kind: "t3",
+  data: {
+    id,
+    subreddit: "soccer",
+    title: "Post " + id + " &amp; more",
+    author: "someone",
+    created_utc: 1798671600.5,
+    permalink: "/r/soccer/comments/" + id + "/a_post/",
+    is_self: true,
+    selftext: "",
+    url: "https://www.reddit.com/r/soccer/comments/" + id + "/a_post/",
+    score: 9,
+    ...more,
+  },
+});
+const listing = (...children) => ({ kind: "Listing", data: { children } });
+function redlisten(t, answer) {
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (url, o = {}) => {
+    const u = new URL(url);
+    asked.push(u.host + u.pathname + u.search);
+    if (u.host !== "api.redlisten.com") {
+      assert.ok(!JSON.stringify([url, o]).includes("rl_live"), "the key left");
+      return new Response("{}", { status: 500 });
+    }
+    assert.equal(o.headers.Authorization, "Bearer rl_live_pretend");
+    assert.equal(o.redirect, "manual", "the key must not be forwarded");
+    const out = answer(u, asked.length);
+    return out instanceof Response ? out : Response.json(out);
+  });
+  return asked;
+}
+const best = async (query, env = voted) => {
+  const r = await request("/reddit?" + query, secret[0], env);
+  return [r.status, await r.json()];
+};
+test("Reddit's best of today comes from RedListen in one request, in order of votes", async (t) => {
+  const asked = redlisten(t, () =>
+    listing(
+      listed("aaa1", {
+        selftext: "**Raw**",
+        selftext_html:
+          '&lt;div class="md"&gt;&lt;p&gt;It&amp;#39;s &lt;b&gt;full&lt;/b&gt; time&lt;/p&gt;&lt;script&gt;bad()&lt;/script&gt;&lt;/div&gt;',
+      }),
+      listed("aaa2", {
+        is_self: false,
+        url: "https://www.example.com/story?a=1&amp;b=2",
+        preview: {
+          images: [
+            {
+              source: { url: "https://external-preview.redd.it/big.jpg?s=1" },
+              resolutions: [
+                { width: 320, url: "https://external-preview.redd.it/s.jpg" },
+                {
+                  width: 960,
+                  url: "https://external-preview.redd.it/m.jpg?w=960&amp;s=2",
+                },
+              ],
+            },
+          ],
+        },
+      }),
+      listed("aaa3", { is_self: false, url: "https://i.redd.it/pic.jpeg" }),
+      listed("aaa4", {
+        is_self: false,
+        url: "javascript:alert(1)",
+        preview: { images: [{ source: { url: "https://evil.example/x" } }] },
+      }),
+      listed("aaa5", {
+        permalink: "https://evil.example/r/soccer/comments/x/",
+      }),
+      { kind: "more", data: {} },
+      ...["b1", "b2", "b3", "b4", "b5", "b6"].map((id) => listed(id)),
+    ),
+  );
+  const [status, body] = await best("r=soccer&sort=top&feed=42");
+  assert.equal(status, 200);
+  assert.deepEqual(asked, ["api.redlisten.com/r/soccer/top?t=day&limit=25"]);
+  assert.equal(body.by, "RedListen");
+  assert.ok(!body.newest, "it has real votes, so Hot and Top are true");
+  assert.ok(body.wait >= 10800, "free requests are spread out");
+  assert.deepEqual(
+    body.posts.map((p) => p.id),
+    ["aaa1", "aaa2", "aaa3", "aaa4", "b1", "b2", "b3", "b4", "b5", "b6"],
+  );
+  const [one, two, three, four] = body.posts;
+  assert.deepEqual(one, {
+    id: "aaa1",
+    slug: "a_post",
+    r: "soccer",
+    title: "Post aaa1 & more",
+    by: "u/someone",
+    date: 1798671600500,
+    text: "It's full time",
+  });
+  assert.equal(two.image, "https://external-preview.redd.it/m.jpg?w=960&s=2");
+  assert.equal(two.out, "https://www.example.com/story?a=1&b=2");
+  assert.equal(three.image, "https://i.redd.it/pic.jpeg");
+  assert.ok(!three.out && !four.out && !four.image);
+  assert.doesNotMatch(JSON.stringify(body), /rl_live|script|evil/);
+});
+test("Hot and New ask RedListen for that list, and a quiet day looks back a week", async (t) => {
+  const asked = redlisten(t, (u) =>
+    u.search.includes("t=day") ? listing() : listing(listed("bbb1")),
+  );
+  await best("r=soccer&sort=hot");
+  await best("r=soccer&sort=new");
+  const [, body] = await best("r=soccer&sort=top");
+  assert.equal(body.posts.length, 1);
+  assert.deepEqual(
+    asked.map((a) => a.replace("api.redlisten.com/r/soccer/", "")),
+    [
+      "hot?limit=25",
+      "new?limit=25",
+      "top?t=day&limit=25",
+      "top?t=week&limit=25",
+    ],
+  );
+});
+test("a quiet community shows today's posts first, then the week's best", async (t) => {
+  const many = (n, from) =>
+    Array.from({ length: n }, (_, i) => listed("q" + (from + i)));
+  let today = many(2, 0);
+  const asked = redlisten(t, (u) =>
+    u.search.includes("t=day")
+      ? listing(...today)
+      : listing(listed("w1"), listed("q1"), ...many(30, 50)),
+  );
+  const [, quiet] = await best("r=psg&sort=top");
+  assert.deepEqual(
+    quiet.posts.slice(0, 4).map((p) => p.id),
+    ["q0", "q1", "w1", "q50"],
+  );
+  assert.equal(quiet.posts.length, 20);
+  assert.equal(asked.length, 2);
+  // A busy one has enough of its own, so the second request is saved.
+  today = many(10, 0);
+  await best("r=psg&sort=top");
+  assert.equal(asked.length, 3);
+});
+test("RedListen posts and comments keep their words when only plain text is sent", async (t) => {
+  const words =
+    "**Hi** all,\n\nsee [the rules](https://www.example.com/a) &amp; say 1 &lt; 2\n\n&#x200B;\n\nThanks";
+  redlisten(t, (u) =>
+    u.pathname.startsWith("/comments/")
+      ? [
+          listing(),
+          listing({
+            kind: "t1",
+            data: { author: "fan", created_utc: 1798671600, body: words },
+          }),
+        ]
+      : listing(listed("ttt1", { selftext: words, selftext_html: null })),
+  );
+  const expected = "Hi all,\nsee the rules & say 1 < 2\nThanks";
+  const [, { posts }] = await best("r=soccer&sort=hot");
+  assert.equal(posts[0].text, expected);
+  const [, { comments }] = await best("r=soccer&id=ttt1&slug=a_post");
+  assert.equal(comments[0].text, expected);
+});
+test("when RedListen's free month is used, it rests and NewsBlur takes over", async (t) => {
+  let used = true;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const u = new URL(url);
+    if (u.host === "api.redlisten.com")
+      return Response.json(
+        { error: { status: 429, code: used ? "quota_exceeded" : "rate" } },
+        { status: 429, headers: { "Retry-After": "30" } },
+      );
+    return Response.json(
+      u.pathname === "/reader/feed/42"
+        ? { authenticated: true, stories: [story(1, "<p>Hi</p>")] }
+        : followed,
+    );
+  });
+  const [status, body] = await best("r=psg&sort=top&feed=42");
+  assert.equal(status, 200);
+  assert.equal(body.by, "NewsBlur");
+  assert.equal(body.posts.length, 1);
+  const end = new Date();
+  const left =
+    (Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 1) - end) / 1000;
+  assert.ok(Math.abs(body.holds.RedListen - Math.min(172800, left)) < 5);
+  used = false;
+  assert.equal((await best("r=psg&sort=top&feed=42"))[1].holds.RedListen, 30);
+});
+test("a refused RedListen key, a fault or a strange answer falls back quietly", async (t) => {
+  const answers = [
+    () => new Response("{}", { status: 401 }),
+    () => new Response("no", { status: 500 }),
+    () => new Response("<html>"),
+    () => ({ data: null }),
+  ];
+  for (const answer of answers) {
+    const asked = redlisten(t, answer);
+    await best("r=soccer&sort=top");
+    assert.match(asked[0], /^api\.redlisten\.com/);
+    assert.ok(
+      asked.some((a) => a.startsWith("www.newsblur.com")),
+      "NewsBlur was not asked",
+    );
+    t.mock.restoreAll();
+  }
+  const asked = redlisten(t, () => listing(listed("ccc1")));
+  await best("r=soccer&sort=top", signed);
+  assert.ok(!asked.some((a) => a.includes("redlisten")), "asked with no key");
+});
+test("RedListen comments are the best ones, without bots' notices", async (t) => {
+  const says = (body, more = {}) => ({
+    kind: "t1",
+    data: {
+      author: "fan",
+      created_utc: 1798671600,
+      body,
+      body_html: "&lt;p&gt;" + body + "&lt;/p&gt;",
+      ...more,
+    },
+  });
+  const asked = redlisten(t, () => [
+    listing(listed("ddd1")),
+    listing(
+      says("Read the rules", { stickied: true }),
+      says("What a goal"),
+      says("[deleted]", { author: "[deleted]" }),
+      { kind: "more", data: { children: ["x"] } },
+    ),
+  ]);
+  const [status, body] = await best("r=soccer&id=ddd1&slug=a_post");
+  assert.equal(status, 200);
+  assert.deepEqual(asked, [
+    "api.redlisten.com/comments/ddd1?sort=top&limit=40&depth=1",
+  ]);
+  assert.deepEqual(body.comments, [
+    { by: "u/fan", date: 1798671600000, text: "What a goal" },
+  ]);
+});
+const { check: listen } = await import("./redlisten.mjs");
+test("The RedListen checker proves today's posts within six free requests", async () => {
+  const key = "rl_live_0123456789abcdef",
+    now = 1798671600500 + 36e5;
+  const run = (plan, posts) => {
+    const asked = [];
+    return listen(key, {
+      now,
+      pause: 0,
+      fetch: async (url, o) => {
+        asked.push(String(url));
+        assert.ok(String(url).startsWith("https://api.redlisten.com/"));
+        assert.ok(!String(url).includes(key));
+        return Response.json(
+          String(url).endsWith("/v1/me")
+            ? { plan, limits: { monthly_quota: 1000 }, usage: { requests: 4 } }
+            : listing(...posts),
+        );
+      },
+    }).then((r) => ({ ...r, asked }));
+  };
+  const good = await run("free", [listed("eee1", { title: key })]);
+  assert.equal(good.ok, true);
+  assert.equal(good.asked.length, 6);
+  assert.match(good.lines.join("\n"), /996 of 1,000 free requests left/);
+  assert.match(good.lines.join("\n"), /1 hour old/);
+  assert.ok(!good.lines.join("\n").includes(key), "the key was shown");
+  const paid = await run("pro", [listed("eee1")]);
+  assert.equal(paid.ok, false);
+  assert.equal(paid.asked.length, 1, "a paid plan must not be used");
+  assert.equal((await run("free", [])).ok, false);
+  assert.equal((await listen("nonsense", { fetch: null })).ok, false);
+});
 test("NewsBlur's posts are picked for today, photos and stories first", async (t) => {
   const now = Date.now() / 1000,
     at = (n, hours, body = "<p>Just words</p>") => ({
@@ -746,11 +1018,10 @@ const sports = async (query, code = secret[0]) => {
   const r = await request("/sports?" + query, code, { NEWS_KEY: "test" });
   return [r.status, await r.json().catch(() => null)];
 };
-test("Sports is private and only asks SportScore for well-formed things", async (t) => {
+test("Sports needs no code and only asks SportScore for well-formed things", async (t) => {
   const asked = t.mock.method(globalThis, "fetch", async () => {
     throw Error("no request expected");
   });
-  assert.equal((await sports("live=1", {}))[0], 403);
   const many = Array.from({ length: 21 }, (_, i) => "c" + i).join(",");
   for (const bad of [
     "",
@@ -767,7 +1038,7 @@ test("Sports is private and only asks SportScore for well-formed things", async 
     "find=x",
     "scorers=a&stat=cards",
   ])
-    assert.equal((await sports(bad))[0], 400, bad);
+    assert.equal((await sports(bad, {}))[0], 400, bad);
   assert.equal(asked.mock.callCount(), 0);
 });
 test("a day is asked for by competition across both UTC dates", async (t) => {

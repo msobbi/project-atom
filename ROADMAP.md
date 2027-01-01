@@ -34,6 +34,7 @@
 - [ ] Test swiping, sound and smoothness in the car.
 - [x] Import likes and favourites from a personal TikTok data file. Tested with sample data only.
 - [x] Reddit through NewsBlur, with Open RSS and saved posts behind it.
+- [x] Reddit's best of today by votes, through RedListen's free plan, with NewsBlur now second.
 - [x] Replace Instagram with Sports.
 - [x] Atom For You: interests, likes and saves.
 - [ ] Watch a live match in Sports. None was on while it was built, so live updates are tested with stand-in data.

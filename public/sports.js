@@ -60,21 +60,8 @@ const seen = new Map(),
   shown = new Set();
 let resume;
 export function open(atom) {
-  const {
-    $,
-    main,
-    get,
-    save,
-    mode,
-    btn,
-    link,
-    esc,
-    gate,
-    ago,
-    bar,
-    back,
-    line,
-  } = atom;
+  const { $, main, get, save, mode, btn, link, esc, ago, bar, back, line } =
+    atom;
   const fresh = { tab: "scores", day: 0 };
   let at = resume || fresh,
     past = (resume && resume.past) || [],
@@ -98,12 +85,11 @@ export function open(atom) {
   const ctrl = new AbortController();
   main.innerHTML =
     '<div id="tabs" class="bar"></div><p class="credit"><a href="https://sportscore.com/" title="Sports data by SportScore">Powered by SportScore</a></p><div id="options" class="quiet" hidden></div>' +
-    gate("Sports") +
+    '<h1>Sports</h1><small id="info" role="status"></small>' +
     '<div id="view"></div><style>' +
     css +
     "</style>";
   const info = $("#info"),
-    access = $("#access"),
     view = $("#view");
   const say = (text) => {
     info.textContent = text;
@@ -147,11 +133,10 @@ export function open(atom) {
       body;
     try {
       const r = await fetch("/sports?sport=" + sport + "&" + query, {
-        headers: { "X-Atom-Key": get("key", "") },
         signal: ctrl.signal,
       });
       status = r.status;
-      if (status !== 403) body = await r.json();
+      body = await r.json();
     } catch (e) {}
     if (!live) return;
     if (body && body.wait)
@@ -168,7 +153,6 @@ export function open(atom) {
       }
       return;
     }
-    if (status === 403) access.hidden = false;
     if (had) had.old = true;
     else seen.set(name, { time: 0, old: true, none: status === 404 });
   }
@@ -820,10 +804,6 @@ export function open(atom) {
     const mark = ++turn,
       list = at.edit ? [] : needs();
     draw();
-    if (!get("key", "")) {
-      access.hidden = false;
-      return say("Enter your access code. It is the same one as News.");
-    }
     await Promise.all(
       list.map((n) =>
         load(...n).then(() => live && mark === turn && (draw(), trouble(list))),
@@ -894,6 +874,10 @@ export function open(atom) {
       paris = [m.hk, m.ak].includes(home),
       hits = (t, all) => all.some((w) => t.includes(w)),
       all = get("reddit", {});
+    if (!get("key", "")) {
+      here.quiet = "Enter your access code in Reddit to see these posts.";
+      return draw();
+    }
     let failed = false,
       posts = [];
     for (const r of paris ? ["soccer", "psg"] : ["soccer"]) {
@@ -967,13 +951,6 @@ export function open(atom) {
     at = { tab: at.tab, day: at.day, ...next };
     wide = false;
     scrollTo(0, 0);
-    update();
-  };
-  access.onsubmit = (e) => {
-    e.preventDefault();
-    save("key", access.elements[0].value.trim());
-    access.elements[0].value = "";
-    access.hidden = true;
     update();
   };
   main.onsubmit = async (e) => {
@@ -1051,7 +1028,6 @@ export function open(atom) {
     else update();
   }
   document.addEventListener("visibilitychange", hidden);
-  access.hidden = true;
   say("");
   update();
   return () => {

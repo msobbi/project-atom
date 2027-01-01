@@ -12,7 +12,7 @@ Heavy social media sites struggle on that hardware. Atom keeps its own part as s
 - **Sports:** live scores, fixtures, results, tables, top scorers, line-ups on a pitch, match events, statistics and head to head, in Australian time. Follow clubs, hide scores until you ask, and read Reddit posts about a match. Football first, with basketball, cricket and tennis. [Powered by SportScore](https://sportscore.com/).
 - **X:** recent public posts from accounts you choose, newest first, in tabs by topic. Text, photos, quoted posts, links and bookmarks open inside Atom, and videos play in X's own player. You can hide scores and words that may be spoilers. It is not X's For You, and it never asks for an X login.
 - **News:** opens on breaking news, Melbourne, Sydney and technology, with sections for soccer, PSG, Apple, movies and Tesla. Includes bookmarks, read tracking and search over cached headlines.
-- **Reddit:** one feed mixed from the communities you choose, with post text, photos and comments. Today's posts first, through NewsBlur, with Open RSS and then saved posts as fallbacks. No Reddit account needed.
+- **Reddit:** one feed mixed from the communities you choose, with post text, photos and comments. Today's most upvoted posts first, through RedListen, with NewsBlur, Open RSS and then saved posts as fallbacks. No Reddit account needed.
 - **Diagnostics:** measures the car's browser, network, touch response and video playback using bundled test clips.
 - **Settings:** Balanced, Performance and Data Saver modes. Preferences stay in the browser.
 
@@ -35,7 +35,7 @@ Sports suits the car better. SportScore's free API needs no key and allows perso
 1. **Launcher:** a clock and five tiles that opened each service's site.
 2. **Built in:** TikTok, X and News open on content inside Atom.
 3. **Swipe feed:** TikTok became one shuffled feed with the next video ready and waiting.
-4. **Reddit:** posts and comments inside Atom, first through Open RSS, now through NewsBlur, with saved posts as a safety net.
+4. **Reddit:** posts and comments inside Atom, first through Open RSS, then NewsBlur, and now RedListen, which ranks the day's posts by votes. Saved posts are the safety net.
 5. **Simpler screens:** rows of buttons gave way to one line of words.
 6. **Sports:** replaced Instagram, as explained above.
 7. **Atom For You:** interests, likes and saves shape the TikTok feed.
@@ -70,11 +70,11 @@ npm run resilience
 node local.mjs
 ```
 
-Then open http://127.0.0.1:4173. To use News, Reddit, X and Sports locally, start it with a temporary `NEWS_KEY` environment variable and enter the same value in the reader.
+Then open http://127.0.0.1:4173. Sports needs no code. To use News, Reddit and X locally, start it with a temporary `NEWS_KEY` environment variable and enter the same value in the reader.
 
 `npm test` covers the Worker and link handling. `npm run resilience` drives Chrome through swiping, live scores, stalled feeds, lost connections, damaged storage and refused sound, with every outside service stubbed. The other scripts run against the local server by default. Some, such as `integration.mjs` and `x-test.mjs`, contact the real services. TikTok limits local addresses, so it often reports that it is busy there.
 
-A few optional helpers run once on your own computer. `newsblur.mjs` connects a free NewsBlur account for Reddit. `tiktok.mjs` adds the likes and favourites from TikTok's official data export. `weir.mjs` checks a free Weir key for X and stores it on your Worker. `xfeeds.mjs` checks an Open RSS token.
+A few optional helpers run once on your own computer. `redlisten.mjs` checks a free RedListen key for Reddit and stores it on your Worker. `newsblur.mjs` connects a free NewsBlur account as its fallback. `tiktok.mjs` adds the likes and favourites from TikTok's official data export. `weir.mjs` checks a free Weir key for X and stores it on your Worker. `xfeeds.mjs` checks an Open RSS token.
 
 To host your own copy, `deploy.mjs` publishes to Cloudflare Workers using `CF_ACCOUNT_ID`, `CF_API_TOKEN` and `NEWS_KEY` from the environment. It replaces any Worker named `atom-preview`, or `project-atom` when `ATOM_PRODUCTION=yes` is set.
 
@@ -91,7 +91,7 @@ Atom relies on other people's work. Thank you to all of them.
 **Content and players**
 
 - Scores, tables, line-ups and statistics are [Powered by SportScore](https://sportscore.com/), through its free API.
-- Reddit posts and comments arrive through [NewsBlur](https://newsblur.com/), an open source reader that gets them from [RedListen](https://redlisten.com/), with [Open RSS](https://openrss.org/), a nonprofit that runs on [donations](https://openrss.org/donate), as the fallback. The posts belong to the Reddit users who wrote them, and each one names its author and links to the original.
+- Reddit posts and comments arrive through [RedListen](https://redlisten.com/), within its free plan. It is independent and not affiliated with Reddit. [NewsBlur](https://newsblur.com/), an open source reader, is the fallback, then [Open RSS](https://openrss.org/), a nonprofit that runs on [donations](https://openrss.org/donate). The posts belong to the Reddit users who wrote them, and each one names its author and links to the original.
 - X posts arrive through [Weir](https://weirapp.io/), an independent service, within its free monthly credits, with [Open RSS](https://openrss.org/) as the fallback. Weir is [not affiliated with or licensed by X](https://weirapp.io/about). The posts belong to the people who wrote them, and each one links to the original.
 - Headlines come from the public feeds of The Guardian, BBC News and BBC Sport, ABC News, The Age, The Sydney Morning Herald, Ars Technica, TechCrunch, 9to5Mac, WIRED, PSG Talk, MacRumors, SlashFilm, Variety, The Driven and Teslarati. Every story links to its publisher.
 - TikTok and X posts play in those services' own players. The videos belong to their creators.

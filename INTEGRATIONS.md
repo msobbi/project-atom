@@ -136,3 +136,11 @@ Atom draws recent public posts from chosen accounts itself. It is not X's For Yo
 - Free credits are spread over the month: 200 to start with, then an even share of the rest for each day. Atom stops at that share, and does not search at all on an account that holds bought credits. The monthly count is behind •••.
 - [Paying accounts are served first](https://weirapp.io/status), so a free search may have to wait. Atom asks again a few times, then turns to Open RSS, then to saved posts with their time.
 - Accounts that post very often use the most credits, so they are left out of the starting list.
+
+## RedListen for Reddit, 1 January 2027
+
+- Why: NewsBlur's shared monthly Reddit allowance [ran out](https://forum.newsblur.com/t/reddit-feeds-not-updating/14034) on 31 December 2026. r/soccer was 44 hours behind while NewsBlur still reported success. NewsBlur reads Reddit through RedListen, so Atom now asks RedListen first.
+- [Free plan](https://redlisten.com/docs): 1,000 requests and 50,000 results a month, 30 requests a minute. It [pauses at the limit and bills nothing](https://redlisten.com/terms). redlisten.mjs refuses a key on a paid plan.
+- Top and Hot are ranked on current votes. Atom asks for the top 25 of the last day, one request for each community, then waits three hours (New waits one). A community with fewer than 10 posts that day adds the week's best underneath, for one more request.
+- When the month is used, RedListen rests and NewsBlur, then Open RSS, take over.
+- RedListen is not affiliated with Reddit and has not been approved by it. Its terms allow showing the data inside one's own product, and forbid passing it on in bulk, so the route stays behind the access code. Anyone hosting a copy should decide whether that suits them.

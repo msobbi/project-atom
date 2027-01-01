@@ -1176,6 +1176,24 @@ test("Reddit pages stay bounded, and Data Saver waits to be asked", async (t) =>
   await act("photo");
   assert.equal(await page.locator(".story img").count(), 1);
 });
+test("RedListen's posts stay in order of votes, with its credit and true choices", async (t) => {
+  const { page, go, act, log } = await atom(t, {
+    store: two,
+    reddit: (q) => ({ by: "RedListen", posts: posts(q.r, 3), wait: 10800 }),
+  });
+  await go("reddit");
+  await settle(page, log, 2);
+  await act("wide");
+  const more = await page.innerText("#options");
+  assert.match(more, /Hot\s*New\s*Top today/);
+  assert.match(more, /Posts by RedListen ↗/);
+  // Free requests are not spent again within three hours, even by Refresh.
+  await page.clock.runFor(3600000);
+  await act("refresh");
+  await page.clock.runFor(5000);
+  assert.equal(log.reddit.length, 2);
+  assert.deepEqual(log.errors, []);
+});
 test("leaving Reddit stops its requests", async (t) => {
   const { page, go, log } = await atom(t, {
     store: two,
@@ -1987,11 +2005,22 @@ test("other sports use the same screen", async (t) => {
   await page.waitForSelector("#day .match");
   assert.equal(log.sports.at(-1).sport, "cricket");
 });
-test("Sports asks for the access code when it has none", async (t) => {
-  const { page, go, log } = await atom(t, { sports: answers() });
+test("Sports opens with no access code", async (t) => {
+  const { page, go, log } = await atom(t, {
+    sports: answers({ day: () => ({ matches: [game()] }) }),
+  });
   await go("sports");
-  await page.waitForSelector("#access:not([hidden])");
-  assert.equal(log.sports.length, 0);
+  await page.waitForSelector("#view .match");
+  assert.equal(await page.locator("#access").count(), 0);
+  assert.ok(log.sports.length > 0);
+  // Its Reddit posts still need the code, and say so instead of blaming Reddit.
+  await page.click("#view .match");
+  await page.click('[data-act="part:talk"]');
+  await page.waitForFunction(() =>
+    /access code in Reddit/.test(document.querySelector("#view").textContent),
+  );
+  assert.equal(log.reddit.length, 0);
+  assert.deepEqual(log.errors, []);
 });
 test("another game between the same teams is never shown as this one", async (t) => {
   const one = {

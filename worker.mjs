@@ -215,6 +215,7 @@ const asComments = (found, is) =>
 // Each provider answers [status, body]. They are tried in this order, and one
 // that asked for a wait is left alone until it is over.
 const providers = [
+  { name: "RedListen", ready: (env) => env.REDLISTEN_KEY, load: redlisten },
   { name: "NewsBlur", ready: (env) => env.NEWSBLUR_SESSION, load: newsblur },
   { name: "Open RSS", ready: () => true, load: openRss },
 ];
@@ -259,6 +260,124 @@ async function reddit(params, env) {
   if (last[0] === 429 && stumbled)
     last[1] = { wait: Math.min(last[1].wait, 900) };
   return [last[0], { ...last[1], holds, ...(signedOut && { signedOut }) }];
+}
+// Reddit's formatted text can be missing, so the plain kind is tidied instead.
+const words = (html, text) =>
+  plain(
+    html
+      ? decode(String(html))
+      : decode(String(text || ""))
+          .replace(/&#x200B;/gi, "")
+          .replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1")
+          .replace(/\*\*|^#+ /gm, "")
+          .replace(/</g, "&lt;")
+          .replace(/\n/g, "<br>"),
+  );
+// RedListen has Reddit's posts with their votes, in the format of Reddit's own
+// API. It is independent and Reddit has not approved it. Its free month is 1,000
+// requests, and it stops there without a bill.
+export function listed(body) {
+  const photos = /^https:\/\/i\.redd\.it\//;
+  return (body.data.children || [])
+    .filter((c) => c.kind === "t3")
+    .map(({ data: d }) => {
+      const { source, resolutions = [] } =
+          ((d.preview || {}).images || [])[0] || {},
+        // Large enough for the car's screen, and no larger.
+        size = resolutions.filter((i) => i.width <= 960).pop() || source || {},
+        to = d.is_self ? "" : decode(String(d.url || "")),
+        photo = photos.test(to) ? to : decode(String(size.url || ""));
+      return {
+        url: new URL(String(d.permalink), "https://www.reddit.com").href,
+        title: decode(String(d.title)).slice(0, 300),
+        by: "u/" + clean(String(d.author)).slice(0, 38),
+        date: Math.round(d.created_utc * 1000),
+        ...words(d.selftext_html, d.selftext),
+        ...(/^https:\/\/(external-preview|preview|i)\.redd\.it\//.test(
+          photo,
+        ) && { image: photo }),
+        ...(/^https:\/\/(?!([\w-]+\.)?redd\.?it)/.test(to) && { out: to }),
+      };
+    });
+}
+async function redlisten({ r, sort, id }, env) {
+  const signal = AbortSignal.timeout(12000);
+  const ask = async (path, keep) => {
+    const res = await fetch("https://api.redlisten.com/" + path, {
+      headers: {
+        Authorization: "Bearer " + env.REDLISTEN_KEY,
+        "User-Agent": "AtomReader/2.0 (personal feed reader)",
+      },
+      // Never carry the key to another address.
+      redirect: "manual",
+      // Shared by every screen that asks for the same list.
+      cf: {
+        cacheEverything: true,
+        cacheTtlByStatus: { "200-299": keep, "400-599": 0 },
+      },
+      signal,
+    });
+    if (res.status === 429) {
+      const { error = {} } = await res.json().catch(() => ({})),
+        now = new Date();
+      throw [
+        429,
+        {
+          // The free month is counted in UTC.
+          wait: /quota/.test(error.code)
+            ? Math.min(
+                172800,
+                Math.ceil(
+                  (Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1) -
+                    now) /
+                    1000,
+                ),
+              )
+            : seconds(res.headers.get("Retry-After")) || 900,
+        },
+      ];
+    }
+    if (!res.ok) throw [res.status === 404 ? 404 : 502, {}];
+    return res.json();
+  };
+  try {
+    if (id) {
+      const both = await ask(
+        "comments/" + id + "?sort=top&limit=40&depth=1",
+        1800,
+      );
+      const comments = both[1].data.children
+        .filter(
+          ({ kind, data: d }) =>
+            kind === "t1" && !d.stickied && d.author !== "[deleted]",
+        )
+        .map(({ data: d }) => ({
+          by: "u/" + clean(String(d.author)).slice(0, 38),
+          date: Math.round(d.created_utc * 1000),
+          text: words(d.body_html, d.body).text,
+        }))
+        .filter((c) => c.text && c.date)
+        .slice(0, 30);
+      return [200, { comments, wait: 1800 }];
+    }
+    const wait = sort === "new" ? 3600 : 10800,
+      list = async (path) =>
+        asPosts(listed(await ask("r/" + r + "/" + path + "limit=25", wait)));
+    let posts = await list(sort === "top" ? "top?t=day&" : sort + "?");
+    // A quiet community adds the week's best under today's.
+    if (posts.length < 10 && sort === "top")
+      posts = posts
+        .concat(
+          (await list("top?t=week&").catch(() => [])).filter(
+            (p) => !posts.some((q) => q.id === p.id),
+          ),
+        )
+        .slice(0, 20);
+    return [200, { posts, wait }];
+  } catch (e) {
+    if (Array.isArray(e)) return e;
+    throw e;
+  }
 }
 // NewsBlur follows each community for one signed-in reader, whose session is a
 // Worker secret. Its API asks to be credited and not hammered.
@@ -999,9 +1118,8 @@ export default {
       );
       return send(JSON.stringify({ ids }), "application/json");
     }
+    // Public scores, with nothing of the reader's own, so no code is needed.
     if (p === "/sports") {
-      if (!env.NEWS_KEY || req.headers.get("X-Atom-Key") !== env.NEWS_KEY)
-        return send("Private", "text/plain", 403);
       const [status, body] = await sports(params, env).catch((e) =>
         e.wait ? [429, { wait: e.wait }] : [e.status === 404 ? 404 : 502, {}],
       );

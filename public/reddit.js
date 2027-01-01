@@ -1,5 +1,5 @@
-// Read-only Reddit, drawn by Atom. The Worker asks NewsBlur, then Open RSS, so
-// there is no Reddit sign-in, script or frame here. This file is
+// Read-only Reddit, drawn by Atom. The Worker asks RedListen, then NewsBlur, then
+// Open RSS, so there is no Reddit sign-in, script or frame here. This file is
 // loaded only when Reddit is opened. Atom's own helpers are handed to it.
 let $,
   main,
@@ -20,6 +20,7 @@ let $,
 const sorts = { hot: "Hot", new: "New", top: "Top today" },
   gap = 1500,
   sites = {
+    RedListen: "https://redlisten.com/",
     NewsBlur: "https://newsblur.com/",
     "Open RSS": "https://openrss.org/",
   };
